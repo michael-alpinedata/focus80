@@ -1,7 +1,7 @@
-# AGENTS.md — Focus2027
+# AGENTS.md — focus80
 
 ## 1. Contexte & Vision Produit
-- **Produit :** Focus2027 — Application anti-TDAH et régulateur d'énergie quotidien[span_4](start_span)[span_4](end_span).
+- **Produit :** focus80 — Application anti-TDAH et régulateur d'énergie quotidien[span_4](start_span)[span_4](end_span).
 - **Règle d'or ("Zero Black-Box Code") :** L'utilisateur doit comprendre et valider chaque brique[span_5](start_span)[span_5](end_span). Pas de génération massive de code opaque ni de sur-ingénierie.
 - **Principe UX clé :** "Fait > Parfait" (validation à 80 %), protection contre la surcharge cognitive (3 à 5 priorités hebdo max) et frein actif en cas de haute énergie[span_6](start_span)[span_6](end_span).
 
