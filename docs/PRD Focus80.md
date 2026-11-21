@@ -1,9 +1,9 @@
 # Product Requirements Document (PRD) — Focus80
 
 **Nom du projet :** Focus80 (App anti-TDAH & Régulateur d'Énergie)  
-**Version :** 1.1 (MVP Spec-First)  
+**Version :** 1.1 (MVP Spec-First Harmonisé)  
 **Auteur :** Product Manager & Architecte Logiciel (Co-conçu avec l'utilisateur)  
-**Méthodologie :** Spec-First / Agentic AI-Assisted Dev (DataTalks.Club Zoomcamp Standard)  
+**Méthodologie :** Spec-First / Agentic AI-Assisted Dev (DataTalks.Club *Dev with AI* Standard)  
 **Règle d'or absolue :** Zero Black-Box Code — Ownership et maîtrise technique 100 % garantis à l'utilisateur.
 
 ---
@@ -12,19 +12,19 @@
 
 ### 1.1 Constat & Échecs Passés
 Les outils traditionnels (carnets papier, applications de to-do classiques) échouent pour les raisons suivantes :
-* **Surcharge cognitive & Paralysie du choix :** Trop d'objectifs visibles à la fois entraînent une saturation visuelle et un abandon rapide.
-* **Cécité temporelle & Perte du fil rouge :** Difficulté à se projeter dans l'avenir, oubli des raisons initiales d'un projet, doute récurrent et tendance à repartir de zéro.
+* **Surcharge cognitive & Paralysie du choix :** Trop d'objectifs visibles simultanément entraînent une saturation visuelle et un abandon rapide.
+* **Cécité temporelle & Perte du fil rouge :** Difficulté à se projeter dans l'avenir, oubli des raisons initiales d'un projet, doute récurrent et impression d'épuisement/remise en question constante.
 * **Mécanique "Boom & Bust" (Montagnes russes d'énergie) :** Périodes d'hyperfocus intensif suivies d'épuisement profond. Les applications rigides punissent ces creux (streaks brisés, notifications rouges culpabilisantes).
-* **Perfectionnisme freinant :** Perte de temps excessive sur les finitions (messages, finitions de travaux, refactoring code), conduisant au report ou à l'abandon.
+* **Perfectionnisme freinant :** Perte de temps excessive sur les finitions (messages, travaux, refactoring code), conduisant au report ou à l'abandon.
 * **Déséquilibre des sphères de vie :** Tendance du pôle professionnel/technique (reconversion Data) à tout écraser au détriment du personnel, de la maison et de la vie intérieure.
 
 ### 1.2 Principes Directeurs de Design (UX Anti-TDAH)
-1. **Régulateur d'énergie bienveillant :** L'application adapte la charge journalière au niveau d'énergie déclaré (1 à 5). Elle pousse doucement les jours bas et **freine activement** les jours de suractivité pour éviter le burn-out.
-2. **Garde-fous stricts d'affichage :** Vue du quotidien filtrée au couteau (3 à 5 priorités hebdomadaires max), avec possibilité de consulter une timeline pour se projeter sans être submergé.
+1. **Régulateur d'énergie bienveillant :** L'application adapte la charge journalière au niveau d'énergie déclaré (1 à 5). Elle pousse doucement les jours bas (Mode Survie : 1 action de 5-15 min) et **freine activement** les jours de suractivité pour éviter le burn-out du lendemain.
+2. **Garde-fous stricts d'affichage & Projection Timeline :** Vue du quotidien filtrée au couteau (3 à 5 priorités hebdomadaires max), avec un accès secondaire à une vue **Timeline / Backlog** pour se projeter sans être submergé.
 3. **Anti-Perfectionnisme "Fait à 80 % > Parfait" :** Identité centrale de **Focus80** : valorisation pleine et entière des tâches réalisées à 80 % (Definition of Done claire et timeboxing), accordant exactement la même gratification qu'un 100 %.
-4. **Gratification ludique & humoristique décalée :** Révélation progressive d'illustrations Pixel-Art humoristiques (générées/assignées par objectif) à chaque brique d'action validée.
-5. **Reconnexion aux 4 Piliers de vie intérieure :** Intégration concrète et suivie des piliers travaillés avec la psychiatre (*Nature, Relations, Créativité, Spiritualité*).
-6. **Valorisation & Mémoire des Victoires :** Coffre à victoires pour rebooster la confiance lors des phases de doute, intégrant l'historique d'activité et l'import de données passées.
+4. **Reconnexion aux 4 Piliers de Vie Intérieure :** Suivi concret des 4 piliers travaillés avec la psychiatre (*Nature, Relations, Créativité, Spiritualité*) avec banque d'idées et suggestions douces.
+5. **Gestion de l'Intendance "Pas Funky" :** File séparée pour les tâches logistiques (ménage, courses, cuisine, devoirs) avec option "Combo Plaisir" pour ne pas polluer les objectifs clés.
+6. **Valorisation & Mémoire des Victoires :** Coffre à victoires chiffré pour rebooster la confiance lors des phases de doute, intégrant l'historique d'activité et l'assistant d'onboarding contextuel.
 
 ---
 
@@ -36,7 +36,7 @@ L'application prend en charge 4 niveaux de granularité temporelle :
 * **Niveau 2 : Objectifs Trimestriels (Q1, Q2, Q3, Q4)** — Max 1 à 2 objectifs majeurs par domaine avec jalons (*milestones*) visuels.
 * **Niveau 3 : Priorités Hebdomadaires** — Quota restreint de 3 à 5 priorités maximum pour la semaine.
 * **Niveau 4 : Focus Quotidien** — Sélection dynamique des actions du jour basée sur le Check-in Énergie.
-* **Mode Timeline/Projet (Optionnel) :** Bascule possible vers une vue projet chronologique souple pour visualiser l'enchaînement des étapes dans le temps.
+* **Mode Timeline / Backlog projet :** Vue chronologique souple pour visualiser l'enchaînement des jalons et se réancrer dans l'avenir sans saturation.
 
 ### 2.2 Sphères d'Attention & Quotas Visuels
 Les actions et objectifs sont répartis en 4 pôles principaux :
@@ -48,7 +48,7 @@ Les actions et objectifs sont répartis en 4 pôles principaux :
 **Mécanique de rééquilibrage :**
 * **Jauge d'attention hebdomadaire :** Visualisation graphique de la répartition de l'effort (% Pro vs Perso vs Maison vs Santé).
 * **Alertes douces non bloquantes :** Si le pôle *Pro/Data* dépasse 65 % de l'attention sur 3 jours glissants, l'application suggère une action douce pour la maison ou la famille.
-* **Gestion des tâches "Pas Funky" (Intendance) :** File séparée "Logistique/Quotidien" pour traiter le ménage, les courses et les devoirs sans qu'ils ne polluent la liste des "grands objectifs". Possibilité d'associer un "Combo Plaisir" (ex. 15 min ménage + pause café/lecture).
+* **File "Logistique / Pas Funky" :** Distingue clairement les tâches du quotidien des projets à fort impact, avec association d'un "Combo Plaisir" (ex. 15 min ménage + pause lecture/café).
 
 ### 2.3 Suivi des 4 Piliers de Vie Intérieure
 Un espace dédié "4 Piliers" permet de nourrir la santé émotionnelle :
@@ -56,7 +56,7 @@ Un espace dédié "4 Piliers" permet de nourrir la santé émotionnelle :
 * **Relations :** Temps de qualité avec un proche, message sincère, écoute.
 * **Créativité :** Bricolage, écriture, dessin/code sans objectif de résultat.
 * **Spiritualité :** Temps calme, méditation, lecture inspirante, intériorité.
-* **Fonctionnement :** Banque d'idées concrètes par pilier, suggestions intelligentes basées sur la date de dernière activité, et intégration possible dans le débrief du soir.
+* **Fonctionnement :** Banque d'idées concrètes par pilier, suggestions intelligentes basées sur la date de dernière activité, et intégration dans le débrief du soir.
 
 ---
 
@@ -65,7 +65,7 @@ Un espace dédié "4 Piliers" permet de nourrir la santé émotionnelle :
 ### 3.1 Rhythm of the Day (Parcours Quotidien)
 
 #### Morning Ritual (8h30 - 15 secondes)
-1. **Notification Push/Telegram douce :** *"Coucou, bien dormi ? Quel est ton niveau d'énergie aujourd'hui (1 à 5) ?"*
+1. **Notification Push / Telegram douce :** *"Coucou, bien dormi ? Quel est ton niveau d'énergie aujourd'hui (1 à 5) ?"*
 2. **Check-in Énergie rapide (1 tap) :**
    * **Score 1-2 (Mode Survie) :** Masque tout sauf 1 micro-action (5-15 min) ou 1 micro-pause.
    * **Score 3 (Standard) :** Affiche 2 à 3 priorités adaptées.
@@ -79,7 +79,7 @@ Un espace dédié "4 Piliers" permet de nourrir la santé émotionnelle :
   * La **Definition of Done (DoD)** générée ou personnalisée.
   * Le bouton signature **"Fait à 80 % (Suffisant)"** (accordant la même gratification qu'un 100 %).
 * **Rappel Intelligent (Optionnel/Conditionnel) :** Envoyé vers 14h30/15h00 **uniquement** si aucune action n'a été validée ou si le check-in du matin n'a pas été fait.
-* **Bouton Micro-Pause / Recharge :** Accès en 1 tap à des activités de régulation sans écran.
+* **Bouton Micro-Pause / Recharge :** Accès en 1 tap aux 4 Piliers et pauses sans écran.
 
 #### Evening Debrief (17h30 / 21h00 - Mode 2 vitesses)
 * **Mode Express (30 sec) :** Validation des actions faites + saisie d'une victoire.
@@ -93,7 +93,7 @@ Un espace dédié "4 Piliers" permet de nourrir la santé émotionnelle :
 
 ### 3.3 Traçabilité des Pivots & Anti-Doute
 * **Sas de refroidissement :** Un objectif ne peut être abandonné/remplacé qu'après un délai de 24h à 48h dans la zone "Parking à idées".
-* **Historique des Schémas (Analytics comportementaux) :** L'application enregistre les moments où un programme a été mis en pause ou modifié pour permettre au développeur/utilisateur d'analyser ses schémas de lassitude à posteriori (ex. *"Tendance à pivoter au bout de 12 jours"*).
+* **Historique des Schémas (Analytics comportementaux) :** L'application enregistre les moments où un programme a été mis en pause ou modifié pour permettre à l'utilisateur d'analyser ses schémas de lassitude a posteriori (ex. *"Tendance à pivoter au bout de 12 jours"*).
 * **Ancre émotionnelle "Mon Pourquoi" :** Phrase d'intention visible lors de la baisse de motivation.
 
 ---
@@ -103,13 +103,13 @@ Un espace dédié "4 Piliers" permet de nourrir la santé émotionnelle :
 ### 4.1 Principes & Rôles
 * **Modèle :** Groq API (LLM rapide, gratuit en tier développeur) avec bascule possible vers d'autres fournisseurs sans réécriture du code.
 * **Déclenchement 100 % sur demande :** Aucun appel automatique silencieux pour maîtriser les coûts et le temps de réponse.
-* **Format strictement cadré (QCM / JSON) :** Interdiction des chats ouverts qui dispersent l'attention.
+* **Format strictly cadré (QCM / JSON) :** Interdiction des chats ouverts qui dispersent l'attention.
 
 ### 4.2 Cas d'Usage Intégrés
 1. **Débloqueur de Tâches Floues :** Génération de 3 à 5 micro-étapes hyper-concrètes et réalisables en < 20 min.
 2. **Générateur de Definition of Done (DoD) :** Proposition sous forme de QCM de 2-3 critères clairs pour savoir quand s'arrêter (le seuil des 80 %).
 3. **Formulateur Anti-Perfectionnisme :** Aide à rédiger des brouillons de messages ou des contours de code "suffisamment bons" à 80 %.
-4. **Onboarding Contextuel (Assistant de Migration) :** Ingestion et analyse des fichiers de contexte existants (fichiers Claude, historiques de reconversion Data, notes psy, réseau/contacts) pour pré-remplir le backlog, l'arbre de décision et le journal de victoires.
+4. **Assistant d'Onboarding Contextuel :** Ingestion et structuration des fichiers de contexte existants (fichiers Claude, historiques de reconversion Data, notes psy, réseau/contacts) pour alimenter le backlog, l'historique et les victoires passées.
 
 ---
 
@@ -145,7 +145,7 @@ Un espace dédié "4 Piliers" permet de nourrir la santé émotionnelle :
 * **Backend FastAPI :** Koyeb, Render ou Fly.io (Container Docker léger - Tier gratuit).
 * **Database & Auth :** Supabase Free Tier.
 
-```
+```text
 +-------------------------------------------------------------------+
 |                        FRONTEND (PWA)                             |
 |  React + Vite + TypeScript (UI Optimiste, PWA, Offline Outbox)    |
@@ -171,39 +171,10 @@ Un espace dédié "4 Piliers" permet de nourrir la santé émotionnelle :
 
 ## 6. Méthodologie de Développement : "Je Garde le Contrôle"
 
-### 6.1 Principes Anti-Boîte Noire (DataTalks.Club Standard)
-Le développement de **Focus80** suivra une rigueur pédagogique stricte :
+### 6.1 Principes Anti-Boîte Noire (DataTalks.Club *Dev with AI* Standard)
+Le développement de **Focus80** est exécuté par des agents IA spécialisés sous la supervision directe de l'utilisateur, selon une rigueur pédagogique stricte :
 
 1. **Découpage en Sprints Atomiques :** Chaque fonctionnalité fait l'objet d'un module indépendant et d'une GitHub Issue dédiée avec critères d'acceptation testables (*Given / When / Then*).
-2. **Documentation & Commentaires Explicites :** Tout le code généré ou co-écrit doit comporter un docstring explicatif en français décrivant le *pourquoi* et le *comment* de chaque fonction.
-3. **Points de Contrôle par QCM Architectural (Checkpoints) :** À la fin de chaque étape de dev, une courte session de 3 à 4 questions/quiz sera soumise à l'utilisateur pour valider la compréhension des choix d'architecture, des flux de données et des structures du code.
-4. **Validation Pas-à-Pas (Tests d'acceptation) :** Aucune brique technique ne sera assemblée avec la suivante tant qu'elle n'a pas été testée et exécutée manuellement par l'utilisateur.
-
----
-
-## 7. Plan de Déploiement (Roadmap V1 MVP)
-
-* **Phase 1 : Setup Spec-First & Schema DB**
-  * Création du repository GitHub `focus80`, configuration `AGENTS.md`, PRD et `SPEC-MVP.md`.
-  * Modélisation de la base Supabase PostgreSQL avec règles RLS et tables multi-tenant.
-  * *Checkpoint Compréhension #1 : Modèle de données & Sécurité RLS.*
-
-* **Phase 2 : Backend FastAPI Core & Service Énergie**
-  * Développement des endpoints FastAPI (Check-in Énergie, CRUD Priorités, validation "Fait à 80 %").
-  * Intégration du module Groq API pour la découpe de tâches/DoD en QCM.
-  * Synchro iCal / Google Calendar.
-  * *Checkpoint Compréhension #2 : Flux API & Découpement LLM.*
-
-* **Phase 3 : Frontend React Vite PWA & Chiffrement Client**
-  * Configuration PWA & Service Worker hors-ligne.
-  * Développement de l'UI (Theme Manager Dark/Light, Vue Focus 15 sec, Jauge d'attention).
-  * Implémentation du chiffrement Web Crypto API (AES-GCM).
-  * *Checkpoint Compréhension #3 : State Management React & Zero-Knowledge.*
-
-* **Phase 4 : Module Révélation Pixel-Art & Coffre à Victoires**
-  * Système de masquage/déblocage de pixels par action validée.
-  * Intégration des fichiers de contexte (Onboarding Assistant & Ingestion de données passées).
-
-* **Phase 5 : Déploiement & Recette**
-  * Push Frontend Vercel + Backend Koyeb/Render.
-  * Tests d'usage réel sur mobile et PC.
+2. **Documentation & Commentaires Explicites :** Tout le code généré par les agents IA doit comporter une docstring explicative en français décrivant le *pourquoi* et le *comment* de chaque fonction.
+3. **Checkpoints de Compréhension Utilisateur (QCM) :** À la fin de chaque étape de développement (et pendant si besoin), l'agent QA soumet un court QCM de 3 à 4 questions à l'utilisateur afin que ce dernier valide sa propre compréhension de l'architecture, des flux de données et du code produit par l'agent.
+4. **Validation Pas-à-Pas (Recette) :** Aucune brique technique n'est assemblée avec la suivante tant qu'elle n'a pas été testée automatiquement et exécutée manuellement par l'utilisateur.
