@@ -1,0 +1,44 @@
+# AGENTS.md — Focus2027
+
+## 1. Contexte & Vision Produit
+- **Produit :** Focus2027 — Application anti-TDAH et régulateur d'énergie quotidien[span_4](start_span)[span_4](end_span).
+- **Règle d'or ("Zero Black-Box Code") :** L'utilisateur doit comprendre et valider chaque brique[span_5](start_span)[span_5](end_span). Pas de génération massive de code opaque ni de sur-ingénierie.
+- **Principe UX clé :** "Fait > Parfait" (validation à 80 %), protection contre la surcharge cognitive (3 à 5 priorités hebdo max) et frein actif en cas de haute énergie[span_6](start_span)[span_6](end_span).
+
+## 2. Architecture & Stack Technique
+- **Frontend :** React + Vite + TypeScript (PWA, Offline-First via IndexedDB, Optimistic UI)[span_7](start_span)[span_7](end_span).
+- **Backend :** Python + FastAPI (architecture modulaire orientée domaine)[span_8](start_span)[span_8](end_span).
+- **Base de données & Auth :** Supabase (PostgreSQL avec Row-Level Security / RLS activé et `user_id` multi-tenant)[span_9](start_span)[span_9](end_span).
+- **Sécurité & Confidentialité :**
+  - Chiffrement côté client (Web Crypto API, AES-GCM 256) pour toutes les notes intimes (gratitudes, bilans, "Mon Pourquoi", débriefs) avant envoi au serveur[span_10](start_span)[span_10](end_span).
+  - Anonymisation stricte de toute donnée personnelle avant appel à l'API Groq[span_11](start_span)[span_11](end_span).
+  - Appels LLM 100 % déclenchés à la demande (jamais d'appels silencieux en arrière-plan) et réponses structurées (JSON / QCM)[span_12](start_span)[span_12](end_span).
+
+## 3. Rôles & Workflow (Spec-Driven & Séparation des Rôles)
+Aucune implémentation ne démarre sans spécification validée[span_13](start_span)[span_13](end_span). Les agents doivent opérer selon trois rôles distincts :
+
+1. **Rôle Product Manager (PM)**
+   - Reformule chaque besoin en User Story atomique avec des **Critères d'Acceptation** testables (*Given / When / Then*) et les cas limites explicites.
+   - Vérifie que la fonctionnalité respecte les garde-fous anti-TDAH et le périmètre du sprint en cours[span_14](start_span)[span_14](end_span).
+2. **Rôle Software Engineer (Dev)**
+   - Implémente uniquement le périmètre de la tâche validée, étape par étape[span_15](start_span)[span_15](end_span).
+   - Documente chaque fonction/composant avec un docstring clair en français expliquant le *pourquoi* et le *comment*[span_16](start_span)[span_16](end_span).
+   - Préserve tous les commentaires existants lors des refactorings.
+3. **Rôle QA / Auditeur Indépendant**
+   - Vérifie le code produit uniquement par rapport aux critères d'acceptation de la spec et aux règles de sécurité (RLS, chiffrement client, anonymisation LLM)[span_17](start_span)[span_17](end_span)[span_18](start_span)[span_18](end_span).
+   - Exécute les tests automatisés et produit un court QCM architectural (3 à 4 questions) pour valider la compréhension de l'utilisateur avant de passer à la tâche suivante[span_19](start_span)[span_19](end_span).
+
+## 4. Standards de Code & Conventions
+- **Python (Backend) :** Typage explicite (`type hints`), gestion environnement via `uv`, docstrings en français, validation des entrées/sorties via Pydantic[span_20](start_span)[span_20](end_span).
+- **TypeScript (Frontend) :** Composants fonctionnels simples, séparation claire entre logique métier/chiffrement et affichage, commentaires pédagogiques sur les hooks et flux asynchrones[span_21](start_span)[span_21](end_span).
+- **Tests :** Chaque endpoint FastAPI et chaque fonction critique (moteur d'énergie, chiffrement) doit avoir ses tests unitaires/intégration.
+
+## 5. Commandes de Vérification (Loop Engineering)
+Avant de considérer une tâche terminée, l'agent doit exécuter et valider :
+- **Backend :** `uv run pytest` et vérification du lint/typage (`uv run ruff check .`).
+- **Frontend :** `npm run test` (Vitest) et `npm run build` (vérification compilation TypeScript).
+
+## 6. Interdictions Strictes
+- Ne jamais coder plusieurs modules ou fonctionnalités en un seul bloc monolithique[span_22](start_span)[span_22](end_span).
+- Ne jamais envoyer de texte en clair issu des notes intimes vers le backend ou vers l'API Groq[span_23](start_span)[span_23](end_span).
+- Ne jamais ajouter de dépendance externe sans justification explicite et accord de l'utilisateur.
