@@ -4,20 +4,21 @@
 
 ## Stack
 
-<!-- ADJUST (stack): language, framework, database, test framework, package manager -->
+TypeScript with React Native and Expo (iOS, Android, and web); Supabase for PostgreSQL, authentication, and server-side AI functions. Use npm, Jest with jest-expo and React Native Testing Library, ESLint, and Prettier.
 
 ## Commands
 
-<!-- ADJUST (stack): replace with the real commands -->
-- `<install command>` - install dependencies
-- `<run command>` - start the app locally
-- `<test command>` - the whole test suite
-- `<single test command> <path>` - one test file
-- `<lint/format command>` - lint and format
+- `npm install` - install dependencies
+- `npx expo start` - start the app locally
+- `npx expo start --web` - start the web version locally
+- `npm test` - run the whole test suite
+- `npm test -- <path>` - run one test file
+- `npm run lint` - lint the code with ESLint
+- `npm run format` - format the code with Prettier
 
 ## Rules
 
-- Dependencies are declared in `<ADJUST (stack): pyproject.toml / package.json / ...>`. Do not add one without asking
+- Dependencies are declared in `package.json`. Do not add one without asking
 - Commit regularly, one meaningful change per commit
 - Do not change the acceptance criteria of an issue
 - If something is unclear or contradictory, say so in a comment instead of guessing
