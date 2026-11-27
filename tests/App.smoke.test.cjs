@@ -4,7 +4,7 @@ const path = require('node:path');
 const test = require('node:test');
 const ts = require('typescript');
 
-const appPath = path.join(__dirname, '..', 'App.tsx');
+const appPath = path.resolve('App.tsx');
 const appSource = readFileSync(appPath, 'utf8');
 const { outputText } = ts.transpileModule(appSource, {
   compilerOptions: {
