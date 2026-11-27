@@ -24,6 +24,7 @@ function renderApp() {
   const appRequire = (specifier) => {
     if (specifier === 'react-native') return nativeComponents;
     if (specifier === 'expo-status-bar') return { StatusBar: 'StatusBar' };
+    if (specifier === './lib/supabase') return { supabase: {} };
     return require(specifier);
   };
 
