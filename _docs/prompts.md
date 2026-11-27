@@ -72,7 +72,8 @@ From here, GitHub issues are the only backlog. `_docs/tasks.md` can be deleted.
 ## 6. Implement the first task (fresh session)
 
 ```text
-Implement task 1.
+Implement task 1 (GitHub issue #1). Follow `_docs/process.md` and
+`_docs/team/software-engineer.md`.
 ```
 
 ## 7. Groom one issue (fresh session)
@@ -92,16 +93,19 @@ Stop condition: all issues are groomed.
 ## 9. Implement one issue (fresh session)
 
 ```text
-Implement issue #<n>
+Implement issue #<n>, following `_docs/process.md` and
+`_docs/team/software-engineer.md`.
 ```
 
 ## 10. Test one issue (fresh session)
 
 ```text
-Test issue #<n>
+Test issue #<n> against its acceptance criteria, following
+`_docs/team/qa-engineer.md`.
 ```
 
 On FAIL: start a new engineer session and give it the QA comment as input.
+On PASS: the orchestrator opens a PR that closes the issue when merged.
 
 ## 11. Run the full orchestrated loop (fresh session)
 
@@ -109,7 +113,8 @@ On FAIL: start a new engineer session and give it the QA comment as input.
 /goal work through the backlog
 ```
 
-Stop condition: the backlog is empty. Heavier in time and tokens than a plain
+Stop after the QA-passed task's PR has been opened; wait for it to be merged
+before starting the next issue. Heavier in time and tokens than a plain
 engineer loop. Use it when the complexity is justified.
 
 ## 12. Update the documents after corrections

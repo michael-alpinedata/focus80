@@ -22,6 +22,7 @@ TypeScript with React Native and Expo (iOS, Android, and web); Supabase for Post
 - Commit regularly, one meaningful change per commit
 - Do not change the acceptance criteria of an issue
 - If something is unclear or contradictory, say so in a comment instead of guessing
+- Follow `_docs/process.md` for the one-issue-per-branch workflow, QA gate, and PR lifecycle
 
 ## Documents
 
