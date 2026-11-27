@@ -33,7 +33,7 @@ _docs/
 
 1. Copier le kit à la racine d'un nouveau dépôt : `git init`
 2. Brainstormer l'idée dans un chat (`_docs/prompts.md`, étapes 1 et 2), remplacer `_docs/plan.md` par l'export, commiter
-3. Choisir la stack avec l'agent (étape 3), puis renseigner tous les marqueurs : `grep -rn "ADJUST" .`
+3. Choisir la stack avec l'agent (étape 3), puis renseigner tous les marqueurs : `grep -rn "ADJUST" .` (possible de demander à l'agent de le faire)
    - `AGENTS.md` : description, stack, commandes, fichier de dépendances
    - `_docs/team/qa-engineer.md` : commande de test
 4. Générer `_docs/tasks.md`, relire, migrer en issues GitHub (étapes 4 et 5, `gh` authentifié requis)
