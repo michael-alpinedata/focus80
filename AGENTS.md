@@ -19,7 +19,7 @@ TypeScript with React Native and Expo (iOS, Android, and web); Supabase for Post
 ## Rules
 
 - Dependencies are declared in `package.json`. Do not add one without asking
-- Commit regularly, one meaningful change per commit
+- Commit regularly in small, atomic units: each commit should contain one cohesive change and exclude unrelated edits
 - Do not change the acceptance criteria of an issue
 - If something is unclear or contradictory, say so in a comment instead of guessing
 - Follow `_docs/process.md` for the one-issue-per-branch workflow, QA gate, and PR lifecycle
