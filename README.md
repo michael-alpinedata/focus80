@@ -10,9 +10,36 @@ The current app is an Expo and TypeScript starter with a minimal initial screen;
 
 ## Development
 
+### Supabase setup
+
+1. Copy the environment example and enter only client-public Supabase values:
+
+   ```bash
+   cp .env.example .env.local
+   ```
+
+2. In `.env.local`, set:
+
+   - `EXPO_PUBLIC_SUPABASE_URL` to the project URL shown in Supabase.
+   - `EXPO_PUBLIC_SUPABASE_ANON_KEY` to the project's public `anon` or
+     `publishable` key.
+
+   Never use a `service_role`, secret, database password, or administrator
+   token in an `EXPO_PUBLIC_*` variable or in Git. Local `.env` files are
+   ignored by Git.
+
+3. Start the app:
+
+   - Web: `npm run web`
+   - Mobile: `npm start`, then scan the QR code with Expo Go or press `a` for
+     Android or `i` for iOS when available.
+   - Android directly: `npm run android`
+   - iOS directly: `npm run ios`
+
+Expo will fail at startup when either public variable is absent or empty and
+will identify only the variable names; it does not print or log key values.
+
+### Commands
+
 - `npm install` installs dependencies.
-- `npm start` starts the Expo development server.
-- `npm run android` starts the Android app.
-- `npm run ios` starts the iOS app.
-- `npm run web` starts the web app.
 - `npm test` runs the test suite.
