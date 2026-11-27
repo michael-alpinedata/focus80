@@ -15,7 +15,7 @@ acceptance criterion fails. Post it as a comment on the issue:
 - [ ] A duplicate username shows a visible error - FAIL
       Submitted an existing username and received an unhandled error
 
-Tests: `<ADJUST (stack): test command>`, 18 passed, 0 failed
+Tests: `npm test`, 18 passed, 0 failed
 
 Definition of done:
 - The comment starts with PASS or FAIL
