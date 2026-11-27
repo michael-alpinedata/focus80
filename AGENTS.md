@@ -1,0 +1,35 @@
+# Project
+
+<!-- ADJUST (project): one or two sentences on what the product is. See _docs/plan.md for the full spec. -->
+
+## Stack
+
+TypeScript with React Native and Expo (iOS, Android, and web); Supabase for PostgreSQL, authentication, and server-side AI functions. Use npm, Jest with jest-expo and React Native Testing Library, ESLint, and Prettier.
+
+## Commands
+
+- `npm install` - install dependencies
+- `npx expo start` - start the app locally
+- `npx expo start --web` - start the web version locally
+- `npm test` - run the whole test suite
+- `npm test -- <path>` - run one test file
+- `npm run lint` - lint the code with ESLint
+- `npm run format` - format the code with Prettier
+
+## Rules
+
+- Dependencies are declared in `package.json`. Do not add one without asking
+- Commit regularly, one meaningful change per commit
+- Do not change the acceptance criteria of an issue
+- If something is unclear or contradictory, say so in a comment instead of guessing
+
+## Documents
+
+- `_docs/plan.md` - product specification
+- `_docs/process.md` - how work is organized, roles, orchestrator lifecycle
+- `_docs/task-template.md` - template for a groomed issue
+- `_docs/team/` - role descriptions (PM, engineer, QA)
+<!-- Add as they appear, loaded only when relevant: -->
+<!-- - Before writing tests, read `_docs/testing-guidelines.md` -->
+<!-- - For anything touching the UI, read `_docs/design-system.md` -->
+<!-- - For anything touching the API, read `_docs/api.md` -->
