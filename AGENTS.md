@@ -1,6 +1,6 @@
 # Project
 
-<!-- ADJUST (project): one or two sentences on what the product is. See _docs/plan.md for the full spec. -->
+Focus80 is a personal, AI-assisted mobile and web application that helps people make sustained progress on important projects without cognitive overload or guilt. It structures goals into progressive roadmaps, presents only the next relevant action, and adapts recommendations to the user's physical energy and mental state.
 
 ## Stack
 
