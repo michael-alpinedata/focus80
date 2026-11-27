@@ -1,42 +1,34 @@
-# AGENTS.md — Règles d'Architecture, de Workflow & de Contrôle (Focus80)
+# Project
 
-**Projet :** Focus80 (App anti-TDAH & Régulateur d'Énergie)  
-**Méthodologie :** Spec-Driven Development & Graph Engineering (DataTalks.Club *Dev with AI* Standard)  
-**Règle d'or absolue :** Zero Black-Box Code. L'utilisateur conserve 100 % de la compréhension et de l'ownership technique du projet.
+<!-- ADJUST (project): one or two sentences on what the product is. See _docs/plan.md for the full spec. -->
 
----
+## Stack
 
-## 1. Rôles & Répartition Agentique
+<!-- ADJUST (stack): language, framework, database, test framework, package manager -->
 
-L'ensemble du développement, des tests et de la vérification est exécuté par des agents IA spécialisés, sous le contrôle strict de l'utilisateur :
+## Commands
 
-1. **Agent Architecte / Spec Writer :** Rédige et maintient `docs/PRD.md`, `docs/SPEC-MVP.md` et les GitHub Issues atomiques. Ne génère aucun code applicatif.
-2. **Agent Développeur (Local / Cloud) :** Implémente uniquement le périmètre d'une GitHub Issue validée, en respectant strictement ses critères d'acceptation (*Given / When / Then*) et l'architecture définie.
-3. **Agent QA & Pedagogical Evaluator :** Exécute les suites de tests automatisés (`pytest`, `vitest`), vérifie la conformité avec la spec, et prépare le **Checkpoint de Compréhension (QCM)** pour l'utilisateur.
-4. **Utilisateur (Tech Lead & Product Owner) :** Valide les specs, arbitre les choix d'architecture, vérifie manuellement chaque fonctionnalité et **passe le QCM de compréhension** avant toute clôture d'Issue.
+<!-- ADJUST (stack): replace with the real commands -->
+- `<install command>` - install dependencies
+- `<run command>` - start the app locally
+- `<test command>` - the whole test suite
+- `<single test command> <path>` - one test file
+- `<lint/format command>` - lint and format
 
----
+## Rules
 
-## 2. Contraintes d'Architecture & Stack Technique
+- Dependencies are declared in `<ADJUST (stack): pyproject.toml / package.json / ...>`. Do not add one without asking
+- Commit regularly, one meaningful change per commit
+- Do not change the acceptance criteria of an issue
+- If something is unclear or contradictory, say so in a comment instead of guessing
 
-- **Frontend :** React + Vite + TypeScript (PWA installable, UI optimiste, Web Crypto API `AES-GCM 256` côté client).
-- **Backend :** Python FastAPI (architecture modulaire DDD, validation stricte Pydantic, endpoints REST `/api/v1/*`).
-- **Base de Données & Auth :** Supabase (PostgreSQL avec Row-Level Security / RLS obligatoire sur toutes les tables multi-tenant via `user_id`).
-- **Moteur IA :** Groq API (déclenchement 100 % manuel à la demande, données strictement anonymisées, sorties JSON structurées validées par Pydantic).
+## Documents
 
----
-
-## 3. Standards de Code & Anti-Boîte Noire
-
-- **Documentation en français :** Chaque module, classe et fonction critique doit comporter une docstring claire expliquant le *pourquoi* (règle métier / anti-TDAH) et le *comment* (fonctionnement technique).
-- **Pas de sur-ingénierie :** Interdiction d'ajouter des fonctionnalités hors du périmètre `IN` de `docs/SPEC-MVP.md` sans validation préalable.
-- **Sécurité Zero-Knowledge :** Aucune note intime, gratitude ou victoire déchiffrée ne doit transiter en clair vers le backend ou vers l'API Groq.
-
----
-
-## 4. Workflow GitHub & Règle de Clôture des Issues
-
-Aucune GitHub Issue ne peut passer au statut `Done` tant que les 3 conditions suivantes ne sont pas réunies :
-1. **Tests automatisés verts :** 100 % des critères d'acceptation (`AC1..ACn`) de l'Issue sont couverts et validés par `pytest` / `vitest`.
-2. **Recette manuelle :** L'utilisateur a exécuté et vérifié le comportement de la fonctionnalité.
-3. **Checkpoint de Compréhension Utilisateur (QCM) :** L'agent QA soumet un QCM de 3 à 4 questions ciblées sur le code généré, l'organisation du module et l'architecture backend/frontend, et **l'utilisateur valide sa compréhension** du fonctionnement interne.
+- `_docs/plan.md` - product specification
+- `_docs/process.md` - how work is organized, roles, orchestrator lifecycle
+- `_docs/task-template.md` - template for a groomed issue
+- `_docs/team/` - role descriptions (PM, engineer, QA)
+<!-- Add as they appear, loaded only when relevant: -->
+<!-- - Before writing tests, read `_docs/testing-guidelines.md` -->
+<!-- - For anything touching the UI, read `_docs/design-system.md` -->
+<!-- - For anything touching the API, read `_docs/api.md` -->
