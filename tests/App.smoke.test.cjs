@@ -14,7 +14,8 @@ const { outputText } = ts.transpileModule(appSource, {
   },
 });
 
-function renderApp() {
+function renderApp(initialState = []) {
+  let stateIndex = 0;
   const nativeComponents = {
     ActivityIndicator: 'ActivityIndicator',
     Pressable: 'Pressable',
@@ -26,7 +27,10 @@ function renderApp() {
   const react = {
     useEffect: () => {},
     useRef: (initialValue) => ({ current: initialValue }),
-    useState: (initialValue) => [initialValue, () => {}],
+    useState: (initialValue) => {
+      const index = stateIndex++;
+      return [initialState[index] ?? initialValue, () => {}];
+    },
   };
   const appModule = { exports: {} };
   const appRequire = (specifier) => {
@@ -53,6 +57,9 @@ function renderApp() {
         signUp: async () => {},
       };
     }
+    if (specifier === './components/LifeDomainsScreen') {
+      return { default: 'LifeDomainsScreen' };
+    }
     return require(specifier);
   };
 
@@ -76,4 +83,14 @@ test('the initial screen displays a session restoration loading state', () => {
 
   assert.equal(screen.type, 'View');
   assert.deepEqual(getRenderedText(screen), ['Chargement de votre session…']);
+});
+
+test('a signed-in user can open the life domain management screen', () => {
+  const screen = renderApp([
+    { user: { email: 'user@example.test' } },
+    { id: 'user-a' },
+    false,
+  ]);
+
+  assert.ok(getRenderedText(screen).includes('Gérer mes domaines'));
 });
