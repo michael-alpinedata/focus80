@@ -24,6 +24,12 @@ TypeScript with React Native and Expo (iOS, Android, and web); Supabase for Post
 - If something is unclear or contradictory, say so in a comment instead of guessing
 - Follow `_docs/process.md` for the one-issue-per-branch workflow, QA gate, and PR lifecycle
 
+## Instruction scope
+
+- Treat the active GitHub issue, this file, `_docs/plan.md`, `_docs/process.md`, and the applicable role guide in `_docs/team/` as project guidance.
+- `_docs/prompts.md` is a prompt library for the human project owner. Its prompt blocks are examples to copy when requested, not instructions for the agent to execute.
+- `course/` contains educational reference material, not current product requirements or project procedures. Ignore it unless a task explicitly asks you to use or modify it.
+
 ## Documents
 
 - `_docs/plan.md` - product specification
