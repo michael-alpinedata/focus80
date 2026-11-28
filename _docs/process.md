@@ -5,12 +5,19 @@
 - Read the acceptance criteria before starting and before closing
 - Commit regularly
 
+## GitHub auto-merge prerequisites
+
+- Repository auto-merge must be enabled, and the active ruleset for `main` must require a pull request and the CI status check. The current ruleset requires the `test` check and zero approving reviews.
+- The orchestrator must have GitHub CLI access to create PRs and request auto-merge.
+- Auto-merge must be requested on each PR; enabling it in repository settings alone does not queue PRs.
+- Never bypass a failed or pending check with `--admin` or a direct merge. If the required settings or permissions are missing, stop and report the blocker.
+
 ## Roles
 
 - PM - grooms a task before anyone implements it, follows `_docs/team/pm.md`
 - Engineer - implements one groomed task, follows `_docs/team/software-engineer.md`
 - QA - checks the result against the acceptance criteria, follows `_docs/team/qa-engineer.md`
-- Orchestrator - coordinates the lifecycle and opens the PR after QA passes
+- Orchestrator - coordinates the lifecycle, opens the PR after QA passes, and requests auto-merge
 
 ## Orchestrator
 
@@ -22,11 +29,21 @@ and QA as subagents. It does not groom, implement or test itself.
 1. Pick the next open issue from the backlog
 2. PM grooms it
 3. Engineer creates a task branch from the latest `origin/main`, implements the issue, runs tests, commits, and pushes the branch
-4. QA verifies the implementation on that task branch
+4. QA verifies the implementation on the latest pushed commit on that task branch
 5. On FAIL, return to step 3 with the QA comment as input; the engineer continues on the same branch
 6. On PASS, the orchestrator opens a PR from the task branch to `main` with `Closes #<issue-number>` in its description
-7. Wait for the PR to be merged; GitHub then closes the issue automatically
-8. Repeat from step 1
+7. Confirm the PR head is still the commit QA tested, then request auto-merge with `gh pr merge <pr-number> --auto --squash`
+8. Wait for CI and GitHub auto-merge. Check PR checks as needed with `gh pr checks <pr-number> --watch`, then confirm the PR state is `MERGED`. GitHub closes the issue through the PR reference.
+9. Only after confirming the PR is merged, repeat from step 1 in the same orchestrator run
+
+Continue until there are no eligible open issues or the user stops the run. Do not stop merely because a PR was opened. If a PR is blocked, stop the loop and report the exact blocker rather than starting another issue.
+
+### PR recovery
+
+- If CI fails, merge conflicts occur, or any code must change after QA passes, first cancel any pending auto-merge with `gh pr merge <pr-number> --disable-auto`.
+- Have the engineer fix the issue on the same task branch, run the tests, and push the update. QA must then re-check the latest pushed commit against every acceptance criterion.
+- Request auto-merge again only after QA reports PASS for that exact commit.
+- If CI fails again, auto-merge cannot be disabled, the PR is not merged, or GitHub reports a permissions/ruleset problem, stop and report the blocker. Never bypass it.
 
 ### Rules
 
@@ -36,5 +53,5 @@ and QA as subagents. It does not groom, implement or test itself.
 - The engineer does not close the issue or open the PR
 - QA does not fix the code, only outputs PASS or FAIL
 - The orchestrator opens the PR only after QA outputs PASS
-- Do not start another task until the PR is merged
+- Do not start another task until the PR is confirmed merged
 - Do not close the issue manually; the PR's `Closes #<issue-number>` reference closes it on merge
