@@ -1,0 +1,15 @@
+project_id = "focus80-local"
+
+[db]
+major_version = 17
+
+[db.seed]
+enabled = false
+
+[auth]
+enabled = true
+enable_signup = true
+
+[auth.email]
+enabled = true
+enable_confirmations = false
