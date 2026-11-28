@@ -16,15 +16,43 @@ const { outputText } = ts.transpileModule(appSource, {
 
 function renderApp() {
   const nativeComponents = {
+    ActivityIndicator: 'ActivityIndicator',
+    Pressable: 'Pressable',
     StyleSheet: { create: (styles) => styles },
     Text: 'Text',
+    TextInput: 'TextInput',
     View: 'View',
+  };
+  const react = {
+    useEffect: () => {},
+    useRef: (initialValue) => ({ current: initialValue }),
+    useState: (initialValue) => [initialValue, () => {}],
   };
   const appModule = { exports: {} };
   const appRequire = (specifier) => {
+    if (specifier === 'react') return react;
     if (specifier === 'react-native') return nativeComponents;
     if (specifier === 'expo-status-bar') return { StatusBar: 'StatusBar' };
-    if (specifier === './lib/supabase') return { supabase: {} };
+    if (specifier === './lib/supabase') {
+      return {
+        supabase: {
+          auth: {
+            onAuthStateChange: () => ({
+              data: { subscription: { unsubscribe() {} } },
+            }),
+          },
+        },
+      };
+    }
+    if (specifier === './lib/auth') {
+      return {
+        getUserFacingAuthError: () => 'Erreur',
+        restoreAuthSession: async () => ({ session: null, profile: null }),
+        signIn: async () => {},
+        signOut: async () => {},
+        signUp: async () => {},
+      };
+    }
     return require(specifier);
   };
 
@@ -43,12 +71,9 @@ function getRenderedText(node) {
   return getRenderedText(node.props.children);
 }
 
-test('the initial screen renders only neutral startup content', () => {
+test('the initial screen displays a session restoration loading state', () => {
   const screen = renderApp();
 
   assert.equal(screen.type, 'View');
-  assert.deepEqual(getRenderedText(screen), [
-    'Focus80',
-    'Votre application est prête.',
-  ]);
+  assert.deepEqual(getRenderedText(screen), ['Chargement de votre session…']);
 });

@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { authStorage } from './auth-storage';
 
 export interface SupabasePublicConfig {
   url: string;
@@ -27,4 +28,11 @@ export function getSupabasePublicConfig(
 
 const config = getSupabasePublicConfig(process.env);
 
-export const supabase = createClient(config.url, config.anonKey);
+export const supabase = createClient(config.url, config.anonKey, {
+  auth: {
+    autoRefreshToken: true,
+    persistSession: true,
+    storage: authStorage,
+    detectSessionInUrl: false,
+  },
+});
