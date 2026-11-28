@@ -13,11 +13,18 @@ const { outputText } = ts.transpileModule(source, {
   },
 });
 
-function loadSupabase(env, createClient = () => ({ initialized: true })) {
+function loadSupabase(
+  env,
+  createClient = () => ({ initialized: true }),
+  authStorage = { getItem() {}, setItem() {}, removeItem() {} },
+) {
   const module = { exports: {} };
   const mockRequire = (specifier) => {
     if (specifier === '@supabase/supabase-js') {
       return { createClient };
+    }
+    if (specifier === './auth-storage') {
+      return { authStorage };
     }
     return require(specifier);
   };
@@ -62,20 +69,26 @@ test('startup fails clearly when public Supabase variables are empty', () => {
 
 test('the public Supabase URL and anon key initialize the client', () => {
   let received;
+  const storage = { getItem() {}, setItem() {}, removeItem() {} };
   const exports = loadSupabase(
     {
       EXPO_PUBLIC_SUPABASE_URL: 'https://example.supabase.co',
       EXPO_PUBLIC_SUPABASE_ANON_KEY: 'public-development-key',
     },
-    (url, key) => {
-      received = { url, key };
+    (url, key, options) => {
+      received = { url, key, options };
       return { initialized: true };
     },
+    storage,
   );
 
-  assert.deepEqual(received, {
-    url: 'https://example.supabase.co',
-    key: 'public-development-key',
+  assert.equal(received.url, 'https://example.supabase.co');
+  assert.equal(received.key, 'public-development-key');
+  assert.deepEqual(received.options.auth, {
+    autoRefreshToken: true,
+    persistSession: true,
+    storage,
+    detectSessionInUrl: false,
   });
   assert.deepEqual(exports.supabase, { initialized: true });
 });
