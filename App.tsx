@@ -18,6 +18,7 @@ import {
   type Profile,
 } from './lib/auth';
 import { supabase } from './lib/supabase';
+import LifeDomainsScreen from './components/LifeDomainsScreen';
 
 type AuthMode = 'signIn' | 'signUp';
 
@@ -31,6 +32,7 @@ export default function App() {
   const [password, setPassword] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [notice, setNotice] = useState('');
+  const [domainsVisible, setDomainsVisible] = useState(false);
   const operation = useRef(0);
 
   useEffect(() => {
@@ -202,10 +204,29 @@ export default function App() {
   }
 
   if (session) {
+    if (domainsVisible) {
+      return (
+        <>
+          <LifeDomainsScreen
+            client={supabase}
+            onBack={() => setDomainsVisible(false)}
+          />
+          <StatusBar style="auto" />
+        </>
+      );
+    }
+
     return (
       <View style={styles.container}>
         <Text style={styles.title}>Focus80</Text>
         <Text style={styles.message}>Vous êtes connecté avec {session.user.email}.</Text>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => setDomainsVisible(true)}
+          style={styles.secondaryButton}
+        >
+          <Text style={styles.secondaryButtonText}>Gérer mes domaines</Text>
+        </Pressable>
         {profile ? (
           <Text style={styles.message}>Votre profil est prêt.</Text>
         ) : (
