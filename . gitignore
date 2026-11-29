@@ -37,6 +37,7 @@ dev-dist/
 *.db
 *.sqlite
 *.sqlite3
+supabase/.temp/
 
 # --- IDE & Système ---
 .vscode/*
