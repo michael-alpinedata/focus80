@@ -60,6 +60,9 @@ function renderApp(initialState = []) {
     if (specifier === './components/LifeDomainsScreen') {
       return { default: 'LifeDomainsScreen' };
     }
+    if (specifier === './components/ProjectsScreen') {
+      return { default: 'ProjectsScreen' };
+    }
     return require(specifier);
   };
 

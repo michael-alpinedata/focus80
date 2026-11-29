@@ -19,6 +19,7 @@ import {
 } from './lib/auth';
 import { supabase } from './lib/supabase';
 import LifeDomainsScreen from './components/LifeDomainsScreen';
+import ProjectsScreen from './components/ProjectsScreen';
 
 type AuthMode = 'signIn' | 'signUp';
 
@@ -33,6 +34,7 @@ export default function App() {
   const [errorMessage, setErrorMessage] = useState('');
   const [notice, setNotice] = useState('');
   const [domainsVisible, setDomainsVisible] = useState(false);
+  const [projectsVisible, setProjectsVisible] = useState(false);
   const operation = useRef(0);
 
   useEffect(() => {
@@ -204,6 +206,14 @@ export default function App() {
   }
 
   if (session) {
+    if (projectsVisible) {
+      return (
+        <>
+          <ProjectsScreen client={supabase} onBack={() => setProjectsVisible(false)} />
+          <StatusBar style="auto" />
+        </>
+      );
+    }
     if (domainsVisible) {
       return (
         <>
@@ -226,6 +236,13 @@ export default function App() {
           style={styles.secondaryButton}
         >
           <Text style={styles.secondaryButtonText}>Gérer mes domaines</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => setProjectsVisible(true)}
+          style={styles.secondaryButton}
+        >
+          <Text style={styles.secondaryButtonText}>Mes projets</Text>
         </Pressable>
         {profile ? (
           <Text style={styles.message}>Votre profil est prêt.</Text>
