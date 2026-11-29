@@ -10,7 +10,9 @@ export interface ProjectStep {
   status: StepStatus;
   position: number;
 }
-export type ProjectStepInput = Pick<ProjectStep, 'project_id' | 'name' | 'description' | 'milestone_date' | 'status'>;
+export type ProjectStepInput = Pick<ProjectStep, 'project_id' | 'name' | 'description' | 'milestone_date' | 'status'> & {
+  weight?: number | null;
+};
 type Client = Pick<SupabaseClient, 'from' | 'rpc'>;
 const fields = 'id, project_id, name, description, milestone_date, status, position';
 
@@ -47,4 +49,10 @@ export async function reorderProjectSteps(client: Client, projectId: string, ids
 export async function completeProjectStep(client: Client, step: ProjectStep): Promise<void> {
   const { error } = await client.from('project_steps').update({ status: 'Terminée' }).eq('id', step.id).eq('project_id', step.project_id);
   if (error) throw new Error('Impossible de terminer cette étape.');
+}
+
+export async function loadProjectProgress(client: Client, projectId: string): Promise<number> {
+  const { data, error } = await client.rpc('project_step_progress', { target_project_id: projectId });
+  if (error || typeof data !== 'number' || !Number.isFinite(data)) throw new Error('Impossible de charger la progression.');
+  return data;
 }

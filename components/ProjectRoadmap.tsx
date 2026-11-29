@@ -1,18 +1,26 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { completeProjectStep, loadProjectSteps, reorderProjectSteps, saveProjectStep, type ProjectStep, type StepStatus } from '../lib/project-steps';
+import { completeProjectStep, loadProjectProgress, loadProjectSteps, reorderProjectSteps, saveProjectStep, type ProjectStep, type StepStatus } from '../lib/project-steps';
 
 interface Props { client: Pick<SupabaseClient, 'from' | 'rpc'>; projectId: string }
 const statuses: StepStatus[] = ['À venir', 'En cours', 'Terminée'];
 
 export default function ProjectRoadmap({ client, projectId }: Props) {
   const [steps, setSteps] = useState<ProjectStep[]>([]);
+  const [progress, setProgress] = useState<number | null>(null);
   const [editing, setEditing] = useState<ProjectStep | null | undefined>();
   const [name, setName] = useState(''), [description, setDescription] = useState(''), [milestone, setMilestone] = useState(''), [status, setStatus] = useState<StepStatus>('À venir');
   const [error, setError] = useState(''), [loading, setLoading] = useState(true);
   const refresh = useCallback(async () => {
-    try { setSteps(await loadProjectSteps(client, projectId)); }
+    try {
+      const [nextSteps, nextProgress] = await Promise.all([
+        loadProjectSteps(client, projectId),
+        loadProjectProgress(client, projectId),
+      ]);
+      setSteps(nextSteps);
+      setProgress(nextProgress);
+    }
     catch (e) { setError(e instanceof Error ? e.message : 'Impossible de charger le parcours.'); }
     finally { setLoading(false); }
   }, [client, projectId]);
@@ -33,6 +41,7 @@ export default function ProjectRoadmap({ client, projectId }: Props) {
   };
   return <View style={styles.box}>
     <Text style={styles.heading}>Parcours du projet</Text>
+    {progress !== null ? <Text>Progression : {Math.round(progress)} %</Text> : null}
     <Pressable accessibilityRole="button" onPress={() => open()}><Text>Ajouter une étape</Text></Pressable>
     {loading ? <ActivityIndicator accessibilityLabel="Chargement du parcours" /> : <ScrollView accessibilityLabel="Parcours du projet">
       {steps.map((step, index) => <View key={step.id} style={styles.step}>
