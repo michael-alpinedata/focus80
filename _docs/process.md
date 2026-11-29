@@ -24,9 +24,18 @@
 The main session is the orchestrator. It launches the PM, the engineer
 and QA as subagents. It does not groom, implement or test itself.
 
+### Backlog eligibility and dependency-aware sequencing
+
+- At the start of a run and after each issue is merged, ask the PM to audit the open backlog for missing prerequisites, conflicting contracts, and unresolved owner decisions.
+- An issue is eligible only when it is groomed, its required upstream work is merged, and no unresolved product decision blocks its acceptance criteria.
+- Preserve numeric order among eligible issues, but do not let an earlier blocked issue halt the whole workflow. Record verified prerequisites with GitHub's blocked-by relationships; comment on blocked issues with the specific blocker and condition for unblocking. Do this only for directly affected issues and their actual dependents, then select the lowest-numbered independent eligible issue.
+- A blocked issue must not be implemented by guessing or by silently changing acceptance criteria. The PM may clarify scope, create linked follow-up/decision issues, and add explicit dependencies as allowed by `_docs/team/pm.md`.
+- Revisit skipped issues after their decisions or prerequisites are resolved. Never start a dependent issue before its prerequisites are merged.
+- Stop the overall run only when the user stops it, a repository/PR/CI blocker prevents safe progress, or no independent eligible issues remain. Report all outstanding blockers in that case.
+
 ### Lifecycle
 
-1. Pick the next open issue from the backlog
+1. Audit the backlog, then pick the lowest-numbered eligible open issue
 2. PM grooms it
 3. Engineer creates a task branch from the latest `origin/main`, implements the issue, runs tests, commits, and pushes the branch. Follow the workstation constraints in `AGENTS.md`: use the linked remote development database for Supabase CLI database operations, never start local Supabase/Docker/WSL, and run pgTAP SQL files directly with `psql` or the Supabase SQL Editor (or use another computer/CI) rather than `supabase test db --remote` on this workstation.
 4. QA verifies the implementation on the latest pushed commit on that task branch. Database acceptance criteria must be checked against the remote development database using the same pgTAP execution alternatives; do not mark database checks as passed based only on migration inspection or unit tests.
@@ -34,9 +43,9 @@ and QA as subagents. It does not groom, implement or test itself.
 6. On PASS, the orchestrator opens a PR from the task branch to `main` with `Closes #<issue-number>` in its description
 7. Confirm the PR head is still the commit QA tested, then request auto-merge with `gh pr merge <pr-number> --auto --squash`
 8. Wait for CI and GitHub auto-merge. Check PR checks as needed with `gh pr checks <pr-number> --watch`, then confirm the PR state is `MERGED`. GitHub closes the issue through the PR reference.
-9. Only after confirming the PR is merged, repeat from step 1 in the same orchestrator run
+9. Only after confirming the PR is merged, repeat from step 1 in the same orchestrator run; previously blocked issues may be revisited when eligible
 
-Continue until there are no eligible open issues or the user stops the run. Do not stop merely because a PR was opened. If a PR is blocked, stop the loop and report the exact blocker rather than starting another issue.
+Continue until there are no eligible open issues or the user stops the run. Do not stop merely because an issue is blocked if another independent issue is eligible. Do not stop merely because a PR was opened. If the current PR is blocked by CI, mergeability, permissions, or ruleset requirements, follow PR recovery and stop if it remains blocked; never bypass it.
 
 ### PR recovery
 
