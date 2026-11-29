@@ -7,7 +7,7 @@ const source = readFileSync(path.resolve('lib/project-steps.ts'), 'utf8');
 const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } });
 const loaded = { exports: {} };
 new Function('require', 'module', 'exports', outputText)(require, loaded, loaded.exports);
-const { validateStep, saveProjectStep, reorderProjectSteps } = loaded.exports;
+const { validateStep, saveProjectStep, reorderProjectSteps, loadProjectProgress } = loaded.exports;
 const step = { project_id: 'p1', name: 'Plan', description: '', milestone_date: null, status: 'À venir' };
 
 function client(result, error = null) {
@@ -34,6 +34,9 @@ test('step creation normalizes optional fields and scopes updates to the project
   const created = client({ id: 's1', ...step, name: 'Plan' });
   await saveProjectStep(created.client, { ...step, name: ' Plan ', milestone_date: '' });
   assert.deepEqual(created.calls[1][1], { ...step, name: 'Plan', milestone_date: null });
+  const weighted = client({ id: 's2', ...step, weight: 2 });
+  await saveProjectStep(weighted.client, { ...step, weight: 2 });
+  assert.equal(weighted.calls[1][1].weight, 2);
   const updated = client({ id: 's1', ...step });
   await saveProjectStep(updated.client, step, 's1');
   assert.ok(updated.calls.some(call => call[0] === 'eq' && call[1] === 'project_id' && call[2] === 'p1'));
@@ -46,6 +49,17 @@ test('step ordering delegates the atomic reorder to a scoped database function',
   await assert.rejects(reorderProjectSteps(client(null, { message: 'secret' }).client, 'p1', []), /réordonner/);
 });
 
+test('project progress reads only the overall value from the persisted-step RPC', async () => {
+  const calls = [];
+  const progressClient = {
+    from: () => { throw new Error('progress must not read raw step weights'); },
+    rpc: async (...args) => { calls.push(args); return { data: 62.5, error: null }; },
+  };
+  assert.equal(await loadProjectProgress(progressClient, 'p1'), 62.5);
+  assert.deepEqual(calls, [['project_step_progress', { target_project_id: 'p1' }]]);
+  await assert.rejects(loadProjectProgress({ ...progressClient, rpc: async () => ({ data: null, error: { message: 'failed' } }) }, 'p1'), /progression/i);
+});
+
 test('step migration enforces ownership, status, contiguous ordering RPC and completion advancement', () => {
   const sql = readFileSync(path.resolve('supabase/migrations/20261129100000_create_project_steps.sql'), 'utf8');
   assert.match(sql, /enable row level security/i);
@@ -55,4 +69,8 @@ test('step migration enforces ownership, status, contiguous ordering RPC and com
   assert.match(sql, /reorder_project_steps/);
   assert.match(sql, /where ordered_step_ids\[done\.n\] is distinct from done\.id/i);
   assert.match(sql, /status = 'En cours'[\s\S]*order by position limit 1/i);
+  assert.match(sql, /weight numeric default 1/i);
+  assert.match(sql, /project_step_progress\(target_project_id uuid\)[\s\S]*security invoker/i);
+  assert.match(sql, /weight::text not in \('NaN', 'Infinity', '-Infinity'\)/i);
+  assert.match(sql, /grant execute on function public\.project_step_progress\(uuid\) to authenticated/i);
 });
