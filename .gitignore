@@ -24,16 +24,19 @@ expo-env.d.ts
 # debug
 npm-debug.*
 yarn-debug.*
-yarn-error.*
+yarn-error.log*
+pnpm-debug.log*
 
-# macOS
+# macOS & OS
 .DS_Store
+Thumbs.db
 *.pem
 
 # local env files
 .env
 .env.*
 !.env.example
+*.local
 
 # typescript
 *.tsbuildinfo
@@ -41,3 +44,12 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# Supabase & temp
+supabase/.temp/
+
+# IDE
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
