@@ -1,5 +1,9 @@
--- Run locally with: supabase test db
+-- Run against the development database with psql or the Supabase SQL Editor.
+-- On this workstation, do not use `supabase test db --remote`; use another
+-- computer or CI for the pgTAP runner if direct SQL execution is unavailable.
+-- The pgtap extension must be enabled in the `extensions` schema.
 begin;
+set local search_path = extensions, public, auth;
 select plan(8);
 
 insert into auth.users (id, email) values
