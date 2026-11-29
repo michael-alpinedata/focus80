@@ -1,6 +1,7 @@
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef, useState } from 'react';
 import {
+  AppState,
   ActivityIndicator,
   Pressable,
   StyleSheet,
@@ -21,6 +22,11 @@ import { supabase } from './lib/supabase';
 import LifeDomainsScreen from './components/LifeDomainsScreen';
 import ProjectsScreen from './components/ProjectsScreen';
 import EnergyCheckInsScreen from './components/EnergyCheckInsScreen';
+import CheckInPrompt from './components/CheckInPrompt';
+import {
+  dismissCheckInPrompt,
+  shouldPromptForCheckIn,
+} from './lib/check-in-prompts';
 
 type AuthMode = 'signIn' | 'signUp';
 
@@ -37,6 +43,7 @@ export default function App() {
   const [domainsVisible, setDomainsVisible] = useState(false);
   const [projectsVisible, setProjectsVisible] = useState(false);
   const [checkInsVisible, setCheckInsVisible] = useState(false);
+  const [checkInPromptVisible, setCheckInPromptVisible] = useState(false);
   const operation = useRef(0);
 
   useEffect(() => {
@@ -136,6 +143,65 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!session) {
+      setCheckInPromptVisible(false);
+      return;
+    }
+
+    const userId = session.user.id;
+    let active = true;
+    let evaluating = false;
+    const evaluatePrompt = async (
+      opportunity: 'launch' | 'foreground',
+    ) => {
+      if (evaluating) {
+        return;
+      }
+
+      evaluating = true;
+      try {
+        const shouldPrompt = await shouldPromptForCheckIn(userId, opportunity);
+        if (active && shouldPrompt) {
+          setCheckInPromptVisible(true);
+        }
+      } finally {
+        evaluating = false;
+      }
+    };
+
+    void evaluatePrompt('launch');
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        void evaluatePrompt('foreground');
+      }
+    });
+
+    return () => {
+      active = false;
+      subscription.remove();
+    };
+  }, [session?.user.id]);
+
+  const dismissPrompt = () => {
+    setCheckInPromptVisible(false);
+    if (session) {
+      void dismissCheckInPrompt(session.user.id);
+    }
+  };
+
+  const openPromptCheckIn = () => {
+    setCheckInPromptVisible(false);
+    setCheckInsVisible(true);
+  };
+
+  const checkInPrompt = checkInPromptVisible ? (
+    <CheckInPrompt
+      onCheckIn={openPromptCheckIn}
+      onDismiss={dismissPrompt}
+    />
+  ) : null;
+
   const submit = async () => {
     setBusy(true);
     setErrorMessage('');
@@ -210,37 +276,50 @@ export default function App() {
   if (session) {
     if (checkInsVisible) {
       return (
-        <>
-          <EnergyCheckInsScreen
-            client={supabase}
-            onBack={() => setCheckInsVisible(false)}
-          />
+        <View style={styles.authenticatedScreen}>
+          {checkInPrompt}
+          <View style={styles.authenticatedContent}>
+            <EnergyCheckInsScreen
+              client={supabase}
+              onBack={() => setCheckInsVisible(false)}
+            />
+          </View>
           <StatusBar style="auto" />
-        </>
+        </View>
       );
     }
     if (projectsVisible) {
       return (
-        <>
-          <ProjectsScreen client={supabase} onBack={() => setProjectsVisible(false)} />
+        <View style={styles.authenticatedScreen}>
+          {checkInPrompt}
+          <View style={styles.authenticatedContent}>
+            <ProjectsScreen
+              client={supabase}
+              onBack={() => setProjectsVisible(false)}
+            />
+          </View>
           <StatusBar style="auto" />
-        </>
+        </View>
       );
     }
     if (domainsVisible) {
       return (
-        <>
-          <LifeDomainsScreen
-            client={supabase}
-            onBack={() => setDomainsVisible(false)}
-          />
+        <View style={styles.authenticatedScreen}>
+          {checkInPrompt}
+          <View style={styles.authenticatedContent}>
+            <LifeDomainsScreen
+              client={supabase}
+              onBack={() => setDomainsVisible(false)}
+            />
+          </View>
           <StatusBar style="auto" />
-        </>
+        </View>
       );
     }
 
     return (
       <View style={styles.container}>
+        {checkInPrompt}
         <Text style={styles.title}>Focus80</Text>
         <Text style={styles.message}>Vous êtes connecté avec {session.user.email}.</Text>
         <Pressable
@@ -402,6 +481,12 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
+  authenticatedScreen: {
+    flex: 1,
+  },
+  authenticatedContent: {
+    flex: 1,
+  },
   container: {
     flex: 1,
     alignItems: 'center',
