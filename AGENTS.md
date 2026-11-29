@@ -16,6 +16,14 @@ TypeScript with React Native and Expo (iOS, Android, and web); Supabase for Post
 - `npm run lint` - lint the code with ESLint
 - `npm run format` - format the code with Prettier
 
+## Environment and execution constraints
+
+- This workstation cannot run Docker or WSL 2 due to its memory limits. Never suggest installing Docker Desktop, Podman, or WSL here, and do not start a local Supabase stack.
+- Use the linked remote development database `focus80-dev` (`gmsyrbxpgjvayuwdbcqt`) for Supabase CLI database operations. Preview and apply migrations with `npx supabase db push --dry-run --remote` and `npx supabase db push --remote`; do not target the local stack at `127.0.0.1:54322`.
+- Do not run `npx supabase test db --remote` on this workstation: the pgTAP runner requires a Docker/Podman container for `pg_prove`. Run SQL test files directly against the development database with `psql` or the Supabase SQL Editor, or run the pgTAP command from a more capable computer or CI. Ensure the `pgtap` extension is enabled in the `extensions` schema on the development database before executing pgTAP files directly.
+- Keep commands lightweight. Prefer PowerShell and direct Node.js commands; avoid heavyweight local services and long-running background processes.
+- Before any remote database operation, confirm the linked project ref is `gmsyrbxpgjvayuwdbcqt`. The CLI may label a linked project as `production`; verify the project ref and dashboard project rather than relying on that label.
+
 ## Rules
 
 - Dependencies are declared in `package.json`. Do not add one without asking

@@ -1,5 +1,6 @@
--- Run locally with: supabase test db
+-- Run against the development database with psql or the Supabase SQL Editor.
 begin;
+set local search_path = extensions, public, auth;
 
 select plan(17);
 

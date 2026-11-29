@@ -28,8 +28,8 @@ and QA as subagents. It does not groom, implement or test itself.
 
 1. Pick the next open issue from the backlog
 2. PM grooms it
-3. Engineer creates a task branch from the latest `origin/main`, implements the issue, runs tests, commits, and pushes the branch
-4. QA verifies the implementation on the latest pushed commit on that task branch
+3. Engineer creates a task branch from the latest `origin/main`, implements the issue, runs tests, commits, and pushes the branch. Follow the workstation constraints in `AGENTS.md`: use the linked remote development database for Supabase CLI database operations, never start local Supabase/Docker/WSL, and run pgTAP SQL files directly with `psql` or the Supabase SQL Editor (or use another computer/CI) rather than `supabase test db --remote` on this workstation.
+4. QA verifies the implementation on the latest pushed commit on that task branch. Database acceptance criteria must be checked against the remote development database using the same pgTAP execution alternatives; do not mark database checks as passed based only on migration inspection or unit tests.
 5. On FAIL, return to step 3 with the QA comment as input; the engineer continues on the same branch
 6. On PASS, the orchestrator opens a PR from the task branch to `main` with `Closes #<issue-number>` in its description
 7. Confirm the PR head is still the commit QA tested, then request auto-merge with `gh pr merge <pr-number> --auto --squash`
