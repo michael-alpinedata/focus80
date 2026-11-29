@@ -88,7 +88,7 @@ Autour de l'Espace Projets gravitent **cinq moteurs fonctionnels** :
 
 * **Domaines de vie :** Les projets peuvent être rattachés à des domaines prédéfinis mais personnalisables (*Professionnel, Personnel & Famille, Maison & Quotidien, Santé & Bien-être*). Focus80 veille à un équilibre dynamique entre ces domaines (alerte douce et ajustement des recommandations en cas de déséquilibre prolongé).
 
-* **Limite de projets actifs :** Focus80 recommande un nombre raisonnable de projets actifs pour éviter la dispersion, mais **n'impose aucun blocage**. En cas de dépassement, l'IA suggère un rééquilibrage (mise en pause en V2) et devient plus sélective dans ses recommandations quotidiennes.
+* **Seuil suggéré de projets actifs :** La valeur retenue est de **5 projets actifs**. La portée du seuil (globale, tous domaines confondus, ou autre périmètre) reste à décider ; ne pas déduire de cette valeur seule le périmètre de comptage. Une fois la portée décidée, le dépassement peut déclencher une suggestion douce de rééquilibrage et rendre les recommandations quotidiennes plus sélectives. Le seuil reste indicatif : il ne bloque jamais la création ni l'activité des projets. La mise en pause reste reportée en V2.
 
 ### 3.2 Création assistée et définition des objectifs
 
@@ -96,7 +96,7 @@ Autour de l'Espace Projets gravitent **cinq moteurs fonctionnels** :
 
 * **Importance et Échéances :**
 
-  * *Importance :* L'IA propose un niveau de priorité avec une brève justification ; l'utilisateur valide ou modifie librement à tout moment.
+  * *Importance :* L'IA propose un niveau de priorité parmi **Secondaire, Important, Prioritaire**, avec une brève justification ; l'utilisateur valide ou modifie librement à tout moment. Une valeur absente reste neutre et non classée. Les valeurs existantes sont conservées sans conversion automatique ni reclassement rétroactif ; leur conversion n'a lieu qu'à la suite d'une modification explicite par l'utilisateur.
 
   * *Échéances :* Facultatives. L'IA peut suggérer une date limite globale réaliste ainsi que des jalons intermédiaires par étape. L'utilisateur accepte, modifie ou supprime chaque date individuellement.
 
@@ -174,7 +174,7 @@ Autour de l'Espace Projets gravitent **cinq moteurs fonctionnels** :
 
 * **Actualisation libre :** L'utilisateur peut mettre à jour son état à tout moment de la journée.
 
-* **Gestion des ignorances :** Si l'utilisateur ignore une proposition de check-in, Focus80 la reporte discrètement sans bloquer l'accès à l'application, et peut la reproposer plus tard selon la pertinence contextuelle, en évitant toute répétition insistante.
+* **Gestion des ignorances :** Si l'utilisateur ignore ou annule une proposition in-app, Focus80 reporte discrètement toute nouvelle proposition pendant au moins 2 heures. Après ce délai, au plus une autre proposition peut être présentée, et uniquement lors d'un nouvel événement éligible au premier plan ou d'un changement de contexte pertinent — jamais à chaque écran ou action. L'accès manuel au check-in reste toujours disponible. Les rappels de check-in utilisent uniquement l'in-app en V1 ; aucune notification système de rappel de check-in n'est envoyée.
 
 ### 4.2 Double dimension évaluée
 
@@ -209,6 +209,10 @@ L'IA agit comme un **copilote bienveillant, structurant et non intrusif** :
 * **Analyses périodiques bienveillantes (Q117) :** Identifier les tendances, les difficultés récurrentes et les facteurs facilitants ou bloquants pour aider l'utilisateur à mieux se connaître, sans jamais le juger ni le noter.
 
 * **Modalités d'interaction (Q118) :** Communication **textuelle et vocale** dès la V1 — l'utilisateur peut saisir au clavier, dicter vocalement ses idées/réponses et écouter les réponses de l'IA.
+
+* **Fournisseur IA V1 :** Groq est le fournisseur retenu, avec le modèle `openai/gpt-oss-20b` uniquement si sa disponibilité sur le plan Free est confirmée dans le compte du propriétaire. L'usage reste limité au plan Free, sans passage automatique à une offre payante. Les requêtes d'inférence ne sont pas conservées par défaut ; Groq peut toutefois conserver des journaux jusqu'à 30 jours pour la fiabilité ou la lutte contre les abus, et le traitement/la conservation des données se fait aux États-Unis. Le propriétaire accepte ce traitement par défaut et souhaite activer Zero Data Retention (ZDR) si disponible sur son compte Free. La disponibilité du modèle sur Free et l'état effectif de ZDR doivent être vérifiés dans le compte du propriétaire avant intégration ; l'issue #54 reste ouverte jusqu'à ces vérifications.
+
+* **Secret du fournisseur IA :** Le secret requis est nommé `GROQ_API_KEY` et le propriétaire le provisionne dans les environnements cibles. Ne jamais demander ni enregistrer sa valeur dans le dépôt ou GitHub.
 
 ---
 
@@ -312,10 +316,12 @@ Conformément à l'approche progressive validée (Q50, Q80–Q82, Q100, Q110, Q1
 
 Conformément à la méthodologie définie (Q109–Q110), les choix techniques (stack, architecture logicielle, base de données, infrastructure, API) ainsi que le découpage en user stories, critères d'acceptation et plans de tests seront définis directement avec l'agent PM et l'agent développeur au démarrage du projet.
 
-Sur le plan fonctionnel, voici les 3 détails pratiques à trancher rapidement lors du grooming initial avec l'agent PM :
+Sur le plan fonctionnel, voici les détails pratiques restant à préciser lors du grooming initial avec l'agent PM :
 
-1. **Seuil recommandé de projets actifs :** Fixer la valeur par défaut suggérée par Focus80 (ex. : 3 projets actifs simultanés) avant que l'IA ne déclenche une recommandation douce de rééquilibrage.
+1. **Portée du seuil recommandé de projets actifs (#56) :** Le nombre retenu est de 5 projets actifs ; sa portée (globale ou autre) et sa formulation côté utilisateur restent à décider avant d'implémenter le signal. L'issue #56 reste ouverte ; ne pas déduire de la valeur seule le périmètre de comptage.
 
 2. **Réglages essentiels de la V1 :** Lister précisément les quelques paramètres exposés dès la V1 dans l'écran de réglages (ex. : personnalisation des domaines de vie, activation/désactivation des notifications contextuelles, préférences vocales).
 
 3. **Consultation de l'historique projet en V1 :** Définir l'ergonomie simple permettant de consulter au sein d'un projet les actions déjà terminées, les propositions d'actions refusées et les idées mises de côté (avant l'arrivée du Coffre à victoires global en V2).
+
+4. **Vérifications du compte Groq avant l'intégration IA (#54, #8) :** Le propriétaire doit confirmer que `openai/gpt-oss-20b` est disponible sur son plan Free et vérifier si ZDR y est disponible et effectivement activé. L'issue #54 reste ouverte jusqu'à ces vérifications ; l'issue #8 reste bloquée et n'est pas débloquée par ces décisions documentées.\n
