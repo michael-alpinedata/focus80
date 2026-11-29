@@ -61,16 +61,19 @@ test('project progress reads only the overall value from the persisted-step RPC'
 });
 
 test('step migration enforces ownership, status, contiguous ordering RPC and completion advancement', () => {
-  const sql = readFileSync(path.resolve('supabase/migrations/20261129100000_create_project_steps.sql'), 'utf8');
-  assert.match(sql, /enable row level security/i);
-  assert.match(sql, /references public\.projects\(id\) on delete cascade/i);
-  assert.match(sql, /users manage steps of their projects[\s\S]*auth\.uid\(\)/i);
-  assert.match(sql, /unique \(project_id, position\) deferrable initially deferred/i);
-  assert.match(sql, /reorder_project_steps/);
-  assert.match(sql, /where ordered_step_ids\[done\.n\] is distinct from done\.id/i);
-  assert.match(sql, /status = 'En cours'[\s\S]*order by position limit 1/i);
-  assert.match(sql, /weight numeric default 1/i);
-  assert.match(sql, /project_step_progress\(target_project_id uuid\)[\s\S]*security invoker/i);
-  assert.match(sql, /weight::text not in \('NaN', 'Infinity', '-Infinity'\)/i);
-  assert.match(sql, /grant execute on function public\.project_step_progress\(uuid\) to authenticated/i);
+  const stepsMigration = readFileSync(path.resolve('supabase/migrations/20261129100000_create_project_steps.sql'), 'utf8');
+  assert.match(stepsMigration, /enable row level security/i);
+  assert.match(stepsMigration, /references public\.projects\(id\) on delete cascade/i);
+  assert.match(stepsMigration, /users manage steps of their projects[\s\S]*auth\.uid\(\)/i);
+  assert.match(stepsMigration, /unique \(project_id, position\) deferrable initially deferred/i);
+  assert.match(stepsMigration, /reorder_project_steps/);
+  assert.match(stepsMigration, /where ordered_step_ids\[done\.n\] is distinct from done\.id/i);
+  assert.match(stepsMigration, /status = 'En cours'[\s\S]*order by position limit 1/i);
+  assert.doesNotMatch(stepsMigration, /weight numeric|project_step_progress/i);
+
+  const progressMigration = readFileSync(path.resolve('supabase/migrations/20261129130000_add_step_weighted_progress.sql'), 'utf8');
+  assert.match(progressMigration, /add column weight numeric default 1/i);
+  assert.match(progressMigration, /project_step_progress\(target_project_id uuid\)[\s\S]*security invoker/i);
+  assert.match(progressMigration, /weight::text not in \('NaN', 'Infinity', '-Infinity'\)/i);
+  assert.match(progressMigration, /grant execute on function public\.project_step_progress\(uuid\) to authenticated/i);
 });
