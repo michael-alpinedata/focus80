@@ -3,8 +3,9 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { loadLifeDomains, type LifeDomain } from '../lib/life-domains';
 import { loadProjects, saveProject, type Project, type ProjectInput, type ProjectStatus, type ProjectType } from '../lib/projects';
+import ProjectRoadmap from './ProjectRoadmap';
 
-interface Props { client: Pick<SupabaseClient, 'from'>; onBack: () => void }
+interface Props { client: Pick<SupabaseClient, 'from' | 'rpc'>; onBack: () => void }
 const types: ProjectType[] = ['À finalité', 'Continu'];
 const statuses: ProjectStatus[] = ['Actif', 'Terminé'];
 
@@ -61,6 +62,7 @@ export default function ProjectsScreen({ client, onBack }: Props) {
       <Text>Domaine : {selected.life_domain.name}{selected.life_domain.is_active ? '' : ' — Désactivé'}</Text>
       <Text>Importance : {selected.importance || 'Non renseignée'}</Text>
       {selected.deadline ? <Text>Échéance : {selected.deadline}</Text> : <Text>Échéance : aucune</Text>}
+      {selected.status === 'Actif' ? <ProjectRoadmap client={client} projectId={selected.id} /> : null}
       {error ? <Text accessibilityLiveRegion="polite">{error}</Text> : null}
       <Pressable accessibilityRole="button" onPress={() => setEditing(true)} style={s.button}><Text style={s.buttonText}>Modifier</Text></Pressable>
       <Pressable accessibilityRole="button" onPress={() => setSelected(undefined)}><Text>Retour à la liste</Text></Pressable>
