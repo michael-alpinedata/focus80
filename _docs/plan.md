@@ -324,4 +324,4 @@ Sur le plan fonctionnel, voici les détails pratiques restant à préciser lors 
 
 3. **Consultation de l'historique projet en V1 :** Définir l'ergonomie simple permettant de consulter au sein d'un projet les actions déjà terminées, les propositions d'actions refusées et les idées mises de côté (avant l'arrivée du Coffre à victoires global en V2).
 
-4. **Vérifications du compte Groq avant l'intégration IA (#54, #8) :** Le propriétaire doit confirmer que `openai/gpt-oss-20b` est disponible sur son plan Free et vérifier si ZDR y est disponible et effectivement activé. L'issue #54 reste ouverte jusqu'à ces vérifications ; l'issue #8 reste bloquée et n'est pas débloquée par ces décisions documentées.\n
+4. **Vérifications du compte Groq avant l'intégration IA (#54, #8) :** Le propriétaire doit confirmer que `openai/gpt-oss-20b` est disponible sur son plan Free et vérifier si ZDR y est disponible et effectivement activé. L'issue #54 reste ouverte jusqu'à ces vérifications ; l'issue #8 reste bloquée et n'est pas débloquée par ces décisions documentées.
