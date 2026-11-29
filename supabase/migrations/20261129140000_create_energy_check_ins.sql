@@ -16,7 +16,7 @@ create index energy_check_ins_user_created_idx
 alter table public.energy_check_ins enable row level security;
 revoke all on table public.energy_check_ins from public, anon, authenticated;
 grant select on table public.energy_check_ins to authenticated;
-grant insert (energy, mental_states) on table public.energy_check_ins to authenticated;
+grant insert (id, energy, mental_states) on table public.energy_check_ins to authenticated;
 grant update (energy, mental_states) on table public.energy_check_ins to authenticated;
 
 create policy "Users can read their own energy check-ins"
