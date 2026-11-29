@@ -37,8 +37,9 @@ values ('55555555-5555-5555-5555-555555555555', '33333333-3333-3333-3333-3333333
 insert into public.projects (id, title, type, life_domain_id)
 select '66666666-6666-6666-6666-666666666666', 'Weighted roadmap', 'Continu', id from public.life_domains
 where user_id = '11111111-1111-1111-1111-111111111111' and name = 'Professionnel';
+insert into public.project_steps (id, project_id, name)
+values ('77777777-7777-7777-7777-777777777771', '66666666-6666-6666-6666-666666666666', 'Default weight');
 insert into public.project_steps (id, project_id, name, weight) values
-  ('77777777-7777-7777-7777-777777777771', '66666666-6666-6666-6666-666666666666', 'Default weight'),
   ('77777777-7777-7777-7777-777777777772', '66666666-6666-6666-6666-666666666666', 'Null weight', null),
   ('77777777-7777-7777-7777-777777777773', '66666666-6666-6666-6666-666666666666', 'Zero weight', 0),
   ('77777777-7777-7777-7777-777777777774', '66666666-6666-6666-6666-666666666666', 'Negative weight', -2),
