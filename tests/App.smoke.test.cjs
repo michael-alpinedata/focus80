@@ -63,6 +63,9 @@ function renderApp(initialState = []) {
     if (specifier === './components/ProjectsScreen') {
       return { default: 'ProjectsScreen' };
     }
+    if (specifier === './components/EnergyCheckInsScreen') {
+      return { default: 'EnergyCheckInsScreen' };
+    }
     return require(specifier);
   };
 
@@ -96,4 +99,14 @@ test('a signed-in user can open the life domain management screen', () => {
   ]);
 
   assert.ok(getRenderedText(screen).includes('Gérer mes domaines'));
+});
+
+test('a signed-in user can access energy check-ins without opening another flow', () => {
+  const screen = renderApp([
+    { user: { email: 'user@example.test' } },
+    { id: 'user-a' },
+    false,
+  ]);
+
+  assert.ok(getRenderedText(screen).includes('Check-in énergie'));
 });
