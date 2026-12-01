@@ -167,6 +167,7 @@ select throws_ok(
   null,
   'negative duration is rejected'
 );
+reset role;
 select throws_ok(
   $$insert into public.project_actions (step_id, title)
     values ('44444444-4444-4444-4444-444444444441', 'Missing project')$$,
@@ -174,6 +175,7 @@ select throws_ok(
   null,
   'project id is required'
 );
+set local role authenticated;
 select throws_ok(
   $$insert into public.project_actions (project_id, title)
     values ('33333333-3333-3333-3333-333333333333', 'Missing step')$$,
@@ -181,6 +183,7 @@ select throws_ok(
   null,
   'step id is required'
 );
+reset role;
 select throws_ok(
   $$insert into public.project_actions (project_id, step_id, title)
     values ('00000000-0000-0000-0000-000000000000',
@@ -189,18 +192,19 @@ select throws_ok(
   null,
   'project id must reference an existing project'
 );
+set local role authenticated;
 select throws_ok(
-  $$insert into public.project_actions (project_id, step_id, title)
+  $$insert into public.project_actions (project_id, step_id, title, status)
     values ('33333333-3333-3333-3333-333333333333',
-      '00000000-0000-0000-0000-000000000000', 'Unknown step')$$,
+      '00000000-0000-0000-0000-000000000000', 'Unknown step', 'Terminée')$$,
   '23503',
   null,
   'step id must reference an existing step'
 );
 select throws_ok(
-  $$insert into public.project_actions (project_id, step_id, title)
+  $$insert into public.project_actions (project_id, step_id, title, status)
     values ('33333333-3333-3333-3333-333333333333',
-      '66666666-6666-6666-6666-666666666666', 'Mismatched project and step')$$,
+      '66666666-6666-6666-6666-666666666666', 'Mismatched project and step', 'Terminée')$$,
   '23503',
   null,
   'an action cannot reference a step from another project'
