@@ -14,37 +14,32 @@ TypeScript with React Native and Expo (iOS, Android, and web); Supabase for Post
 - `npm test` or `node --test` - run the discovered `tests/*.test.cjs` suite
 - `npm test -- tests/<file>.test.cjs` or `node --test tests/<file>.test.cjs` - run one test file
 
-The Supabase pgTAP SQL files under `supabase/tests/` are not run by `npm test`; follow the database testing instructions below to execute them.
+The Supabase pgTAP SQL files under `supabase/tests/` are not run by `npm test`; see database testing constraints below.
 
 ## Environment and execution constraints
 
-- This workstation cannot run Docker or WSL 2 due to its memory limits. Never suggest installing Docker Desktop, Podman, or WSL here, and do not start a local Supabase stack.
-- Use the linked remote development database `focus80-dev` (`gmsyrbxpgjvayuwdbcqt`) for Supabase CLI database operations. Preview and apply migrations with `npx supabase db push --dry-run --remote` and `npx supabase db push --remote`; do not target the local stack at `127.0.0.1:54322`.
-- Do not run `npx supabase test db --remote` on this workstation: the pgTAP runner requires a Docker/Podman container for `pg_prove`. Run SQL test files directly against the development database with `psql` or the Supabase SQL Editor, or run the pgTAP command from a more capable computer or CI. Ensure the `pgtap` extension is enabled in the `extensions` schema on the development database before executing pgTAP files directly.
-- Keep commands lightweight. Prefer PowerShell and direct Node.js commands; avoid heavyweight local services and long-running background processes.
-- Before any remote database operation, confirm the linked project ref is `gmsyrbxpgjvayuwdbcqt`. The CLI may label a linked project as `production`; verify the project ref and dashboard project rather than relying on that label.
+- On the constrained non-WSL2 workstation: never suggest Docker Desktop, Podman, or WSL here, do not start a local Supabase stack (`127.0.0.1:54322`), prefer PowerShell and direct Node.js commands, and avoid heavyweight local services or long-running background processes.
+- On the WSL2 workstation: use the native Linux shell and keep commands lightweight without leaving heavyweight background processes running.
+- Use the linked remote development database `focus80-dev` (`gmsyrbxpgjvayuwdbcqt`) for Supabase CLI database operations (`npx supabase db push --dry-run --remote` and `npx supabase db push --remote`). Always confirm the linked project ref is `gmsyrbxpgjvayuwdbcqt` before any remote database operation (do not rely on a `production` label).
+- Do not run `npx supabase test db --remote` on a workstation without Docker/Podman (`pg_prove`). Run `supabase/tests/*.sql` directly against `focus80-dev` via `psql` or Supabase SQL Editor (with `pgtap` enabled in the `extensions` schema), or run pgTAP on a capable machine / CI.
 
 ## Rules
 
-- Dependencies are declared in `package.json`. Do not add one without asking
-- Commit regularly in small, atomic units: each commit should contain one cohesive change and exclude unrelated edits
-- Do not change the acceptance criteria of an issue
-- If something is unclear or contradictory, say so in a comment instead of guessing
-- Follow `_docs/process.md` for the one-issue-per-branch workflow, QA gate, and PR lifecycle
+- Dependencies are declared in `package.json`; do not add one without asking.
+- Commit regularly in small, atomic units: each commit should contain one cohesive change and exclude unrelated edits.
+- Do not change the acceptance criteria of an issue.
+- If something is unclear or contradictory, state so in a comment instead of guessing.
+- Follow `_docs/process.md` and the relevant `.github/skills/<skill>/SKILL.md` (`focus80-issue-branch-flow`, `focus80-testing-and-db`, `focus80-ai-gateway-guardrails`, `focus80-rn-expo-ts-pragmatic`).
 
 ## Instruction scope
 
-- Treat the active GitHub issue, this file, `_docs/plan.md`, `_docs/process.md`, and the applicable role guide in `_docs/team/` as project guidance.
-- `_docs/prompts.md` is a prompt library for the human project owner. Its prompt blocks are examples to copy when requested, not instructions for the agent to execute.
-- `course/` contains educational reference material, not current product requirements or project procedures. Ignore it unless a task explicitly asks you to use or modify it.
+- Treat the active GitHub issue, this file, `_docs/plan.md`, `_docs/process.md`, and `_docs/team/` as project guidance.
+- `_docs/prompts.md` contains examples for the human owner, not instructions for the agent to execute.
+- `course/` is educational reference material; ignore it unless explicitly requested.
 
 ## Documents
 
 - `_docs/plan.md` - product specification
-- `_docs/process.md` - how work is organized, roles, orchestrator lifecycle
+- `_docs/process.md` - workflow, roles, and orchestrator lifecycle
 - `_docs/task-template.md` - template for a groomed issue
-- `_docs/team/` - role descriptions (PM, engineer, QA)
-<!-- Add as they appear, loaded only when relevant: -->
-<!-- - Before writing tests, read `_docs/testing-guidelines.md` -->
-<!-- - For anything touching the UI, read `_docs/design-system.md` -->
-<!-- - For anything touching the API, read `_docs/api.md` -->
+- `_docs/team/` - role descriptions (`pm.md`, `software-engineer.md`, `qa-engineer.md`)
