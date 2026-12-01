@@ -1,0 +1,587 @@
+export type IntakeMessage = {
+  role: "user" | "assistant";
+  content: string;
+};
+
+export type ProjectIntakeInput = {
+  message: string;
+  history?: IntakeMessage[];
+};
+
+export type AiGatewayRequest = {
+  operation: "project_intake";
+  input: ProjectIntakeInput;
+};
+
+export type ProjectProposal = {
+  title: string | null;
+  description: string | null;
+  type: "À finalité" | "Continu" | null;
+  importance: "Secondaire" | "Important" | "Prioritaire" | null;
+  importance_justification: string | null;
+  deadline: string | null;
+};
+
+export type AiGatewayResponse = {
+  operation: "project_intake";
+  result: {
+    assistant_message: string;
+    proposal: ProjectProposal | null;
+  };
+};
+
+type AuthenticatedUser = { id: string };
+type RateLimitInfo = {
+  limit_requests?: number;
+  remaining_requests?: number;
+  limit_tokens?: number;
+  remaining_tokens?: number;
+  reset_requests_seconds?: number;
+  reset_tokens_seconds?: number;
+};
+
+type GatewayDependencies = {
+  authenticate: (token: string) => Promise<AuthenticatedUser | null>;
+  getApiKey: () => string | undefined;
+  fetch: typeof fetch;
+  now: () => number;
+  sleep: (milliseconds: number) => Promise<void>;
+  timeoutSignal: () => AbortSignal;
+  hash: (value: string) => Promise<string>;
+};
+
+type UsageEntry = { at: number; tokens: number };
+type CacheEntry = { at: number; response: AiGatewayResponse };
+
+const MODEL = "openai/gpt-oss-20b";
+const COMPLETION_TOKEN_LIMIT = 650;
+const MAX_REQUESTS_PER_MINUTE = 12;
+const MAX_TOKENS_PER_MINUTE = 5_500;
+const USAGE_WINDOW_MS = 60_000;
+const CACHE_TTL_MS = 10 * 60_000;
+const MAX_CACHE_ENTRIES = 100;
+const MAX_RETRY_WAIT_MS = 1_000;
+const MAX_PROVIDER_ATTEMPTS = 3;
+const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
+
+const SYSTEM_PROMPT =
+  `Tu es l'assistant d'accueil de Focus80. Aide l'utilisateur à structurer un nouveau projet.
+Pose une seule question ciblée à la fois, uniquement pour une information utile qui manque. Ne crée ni n'active jamais le projet; l'utilisateur doit confirmer explicitement.
+Quand les informations sont suffisantes, propose un récapitulatif à confirmer. N'invente aucune valeur: les champs inconnus restent null. L'importance est facultative et doit être exactement Secondaire, Important ou Prioritaire, ou null si elle n'est pas décidée. La date d'échéance est facultative et indépendante de l'importance.
+N'inclus pas d'identifiant de domaine de vie: il appartient à l'utilisateur de choisir parmi ses domaines.
+Réponds en français et retourne uniquement un objet JSON avec exactement ces clés: assistant_message (chaîne concise), proposal (null ou objet avec title, description, type, importance, importance_justification, deadline). type vaut À finalité, Continu ou null; importance vaut Secondaire, Important, Prioritaire ou null; deadline est une date AAAA-MM-JJ ou null. Tous les champs de proposal sont présents; les champs non déterminés valent null.`;
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Cache-Control": "no-store",
+  "Content-Type": "application/json; charset=utf-8",
+};
+
+function jsonResponse(body: unknown, status: number): Response {
+  return new Response(JSON.stringify(body), { status, headers: corsHeaders });
+}
+
+function errorResponse(
+  status: number,
+  code: string,
+  message: string,
+  details: Record<string, unknown> = {},
+): Response {
+  return jsonResponse({ error: { code, message, ...details } }, status);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function hasOnlyKeys(value: Record<string, unknown>, keys: string[]): boolean {
+  return Object.keys(value).every((key) => keys.includes(key));
+}
+
+function validateInput(value: unknown): ProjectIntakeInput | null {
+  if (!isRecord(value) || !hasOnlyKeys(value, ["operation", "input"])) {
+    return null;
+  }
+  if (value.operation !== "project_intake" || !isRecord(value.input)) {
+    return null;
+  }
+  if (!hasOnlyKeys(value.input, ["message", "history"])) return null;
+  const { message, history } = value.input;
+  if (
+    typeof message !== "string" || message.trim().length === 0 ||
+    message.length > 4_000
+  ) {
+    return null;
+  }
+  if (history !== undefined) {
+    if (!Array.isArray(history) || history.length > 8) return null;
+    for (const item of history) {
+      if (
+        !isRecord(item) ||
+        !hasOnlyKeys(item, ["role", "content"]) ||
+        (item.role !== "user" && item.role !== "assistant") ||
+        typeof item.content !== "string" ||
+        item.content.trim().length === 0 ||
+        item.content.length > 1_200
+      ) {
+        return null;
+      }
+    }
+    if (
+      history.reduce(
+        (size, item) => size + (item as IntakeMessage).content.length,
+        0,
+      ) > 5_000
+    ) {
+      return null;
+    }
+  }
+  return { message, history: history as IntakeMessage[] | undefined };
+}
+
+function parseDurationSeconds(value: string | null): number | undefined {
+  if (!value) return undefined;
+  const numeric = Number(value);
+  if (Number.isFinite(numeric) && numeric >= 0) return numeric;
+  const match = value.match(
+    /^(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)m)?(?:(\d+(?:\.\d+)?)s)?$/i,
+  );
+  if (!match) return undefined;
+  const seconds = Number(match[1] ?? 0) * 3_600 +
+    Number(match[2] ?? 0) * 60 +
+    Number(match[3] ?? 0);
+  return Number.isFinite(seconds) ? seconds : undefined;
+}
+
+function readRateLimitInfo(headers: Headers, now: number): {
+  retryAfterSeconds: number | undefined;
+  info: RateLimitInfo;
+} {
+  const retryHeader = headers.get("retry-after");
+  let retryAfterSeconds = parseDurationSeconds(retryHeader);
+  if (retryHeader && retryAfterSeconds === undefined) {
+    const date = Date.parse(retryHeader);
+    if (Number.isFinite(date)) {
+      retryAfterSeconds = Math.max(0, (date - now) / 1_000);
+    }
+  }
+
+  const readNumber = (name: string): number | undefined => {
+    const value = headers.get(name);
+    if (value === null || !/^\d+(?:\.\d+)?$/.test(value)) return undefined;
+    return Number(value);
+  };
+  const readDuration = (name: string): number | undefined =>
+    parseDurationSeconds(headers.get(name));
+  const info: RateLimitInfo = {};
+  const values: Array<[keyof RateLimitInfo, number | undefined]> = [
+    ["limit_requests", readNumber("x-ratelimit-limit-requests")],
+    ["remaining_requests", readNumber("x-ratelimit-remaining-requests")],
+    ["limit_tokens", readNumber("x-ratelimit-limit-tokens")],
+    ["remaining_tokens", readNumber("x-ratelimit-remaining-tokens")],
+    ["reset_requests_seconds", readDuration("x-ratelimit-reset-requests")],
+    ["reset_tokens_seconds", readDuration("x-ratelimit-reset-tokens")],
+  ];
+  for (const [key, value] of values) {
+    if (value !== undefined) info[key] = value;
+  }
+  if (retryAfterSeconds === undefined) {
+    retryAfterSeconds = Math.max(
+      info.reset_requests_seconds ?? 0,
+      info.reset_tokens_seconds ?? 0,
+    ) || undefined;
+  }
+  return { retryAfterSeconds, info };
+}
+
+function isNullableString(
+  value: unknown,
+  maximum: number,
+): value is string | null {
+  return value === null ||
+    (typeof value === "string" && value.length <= maximum);
+}
+
+function isValidDate(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const [, year, month, day] = match;
+  const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
+  return (
+    date.getUTCFullYear() === Number(year) &&
+    date.getUTCMonth() === Number(month) - 1 &&
+    date.getUTCDate() === Number(day)
+  );
+}
+
+function parseProviderResult(
+  content: unknown,
+): AiGatewayResponse["result"] | null {
+  if (typeof content !== "string") return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(content);
+  } catch {
+    return null;
+  }
+  if (
+    !isRecord(value) ||
+    !hasOnlyKeys(value, ["assistant_message", "proposal"]) ||
+    typeof value.assistant_message !== "string" ||
+    value.assistant_message.trim().length === 0 ||
+    value.assistant_message.length > 1_200
+  ) {
+    return null;
+  }
+  if (value.proposal === null) {
+    return { assistant_message: value.assistant_message, proposal: null };
+  }
+  if (
+    !isRecord(value.proposal) ||
+    !hasOnlyKeys(value.proposal, [
+      "title",
+      "description",
+      "type",
+      "importance",
+      "importance_justification",
+      "deadline",
+    ])
+  ) {
+    return null;
+  }
+  const proposal = value.proposal;
+  if (
+    !isNullableString(proposal.title, 200) ||
+    !isNullableString(proposal.description, 1_200) ||
+    (proposal.type !== null && proposal.type !== "À finalité" &&
+      proposal.type !== "Continu") ||
+    (proposal.importance !== null &&
+      proposal.importance !== "Secondaire" &&
+      proposal.importance !== "Important" &&
+      proposal.importance !== "Prioritaire") ||
+    !isNullableString(proposal.importance_justification, 600) ||
+    (proposal.deadline !== null &&
+      (typeof proposal.deadline !== "string" ||
+        !isValidDate(proposal.deadline)))
+  ) {
+    return null;
+  }
+  return {
+    assistant_message: value.assistant_message,
+    proposal: {
+      title: proposal.title,
+      description: proposal.description,
+      type: proposal.type,
+      importance: proposal.importance,
+      importance_justification: proposal.importance_justification,
+      deadline: proposal.deadline,
+    },
+  };
+}
+
+function boundedCacheSet(
+  cache: Map<string, CacheEntry>,
+  key: string,
+  entry: CacheEntry,
+): void {
+  cache.delete(key);
+  cache.set(key, entry);
+  while (cache.size > MAX_CACHE_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey === undefined) break;
+    cache.delete(oldestKey);
+  }
+}
+
+function estimateTokens(
+  messages: Array<{ role: string; content: string }>,
+): number {
+  const promptCharacters = messages.reduce(
+    (total, message) => total + message.content.length,
+    0,
+  );
+  return Math.ceil(promptCharacters / 4) + COMPLETION_TOKEN_LIMIT;
+}
+
+function jsonError(status: number, code: string, message: string): Response {
+  return errorResponse(status, code, message);
+}
+
+function localRateLimitResponse(retryAfterSeconds: number): Response {
+  return errorResponse(
+    429,
+    "rate_limited",
+    "Too many AI requests. Please try again shortly.",
+    {
+      retry_after_seconds: Math.max(1, Math.ceil(retryAfterSeconds)),
+    },
+  );
+}
+
+function extractBearerToken(request: Request): string | null {
+  const authorization = request.headers.get("authorization");
+  const match = authorization && /^Bearer\s+(\S+)$/i.exec(authorization);
+  return match?.[1] ?? null;
+}
+
+export function createAiGateway(
+  dependencies: GatewayDependencies,
+): (request: Request) => Promise<Response> {
+  const cache = new Map<string, CacheEntry>();
+  const usage: UsageEntry[] = [];
+  let queue = Promise.resolve();
+
+  const handle = async (request: Request): Promise<Response> => {
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: corsHeaders });
+    }
+    if (request.method !== "POST") {
+      return errorResponse(
+        405,
+        "method_not_allowed",
+        "Use POST for AI requests.",
+      );
+    }
+    const token = extractBearerToken(request);
+    if (!token) {
+      return jsonError(401, "unauthorized", "Authentication is required.");
+    }
+
+    let user: AuthenticatedUser | null;
+    try {
+      user = await dependencies.authenticate(token);
+    } catch {
+      return jsonError(
+        503,
+        "authentication_unavailable",
+        "Authentication is temporarily unavailable.",
+      );
+    }
+    if (!user || typeof user.id !== "string" || user.id.length === 0) {
+      return jsonError(401, "unauthorized", "Authentication is required.");
+    }
+
+    const contentType = request.headers.get("content-type")
+      ?.split(";")[0]
+      .trim()
+      .toLowerCase();
+    if (contentType !== "application/json") {
+      return jsonError(
+        400,
+        "invalid_request",
+        "The request body must be valid JSON.",
+      );
+    }
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return jsonError(
+        400,
+        "invalid_request",
+        "The request body must be valid JSON.",
+      );
+    }
+    const input = validateInput(body);
+    if (!input) {
+      return jsonError(
+        400,
+        "invalid_request",
+        "The AI request is malformed or unsupported.",
+      );
+    }
+
+    let hash: string;
+    try {
+      hash = await dependencies.hash(JSON.stringify(input));
+    } catch {
+      return jsonError(
+        503,
+        "service_unavailable",
+        "The AI service is temporarily unavailable.",
+      );
+    }
+    const cacheKey = `${user.id}\u0000project_intake\u0000${hash}`;
+    const now = dependencies.now();
+    for (const [key, entry] of cache) {
+      if (now - entry.at > CACHE_TTL_MS) cache.delete(key);
+    }
+    const cached = cache.get(cacheKey);
+    if (cached) return jsonResponse(cached.response, 200);
+
+    const apiKey = dependencies.getApiKey();
+    if (!apiKey) {
+      return jsonError(
+        503,
+        "service_unavailable",
+        "The AI service is not configured.",
+      );
+    }
+
+    const messages = [
+      { role: "system", content: SYSTEM_PROMPT },
+      ...(input.history ?? []).map(({ role, content }) => ({ role, content })),
+      { role: "user", content: input.message },
+    ];
+    const estimatedTokens = estimateTokens(messages);
+    const consumeUsage = (): number | null => {
+      const currentTime = dependencies.now();
+      while (usage.length > 0 && currentTime - usage[0].at >= USAGE_WINDOW_MS) {
+        usage.shift();
+      }
+      const requestCount = usage.length;
+      const tokenCount = usage.reduce(
+        (total, entry) => total + entry.tokens,
+        0,
+      );
+      if (
+        requestCount >= MAX_REQUESTS_PER_MINUTE ||
+        tokenCount + estimatedTokens > MAX_TOKENS_PER_MINUTE
+      ) {
+        let remainingTokens = tokenCount;
+        let remainingRequests = requestCount;
+        let releaseAt = currentTime;
+        for (const entry of usage) {
+          if (
+            remainingRequests < MAX_REQUESTS_PER_MINUTE &&
+            remainingTokens + estimatedTokens <= MAX_TOKENS_PER_MINUTE
+          ) {
+            break;
+          }
+          remainingRequests -= 1;
+          remainingTokens -= entry.tokens;
+          releaseAt = entry.at + USAGE_WINDOW_MS;
+        }
+        return Math.max(1, (releaseAt - currentTime) / 1_000);
+      }
+      usage.push({ at: currentTime, tokens: estimatedTokens });
+      return null;
+    };
+
+    let providerResponse: Response | undefined;
+    let retryAfterSeconds: number | undefined;
+    let rateLimitInfo: RateLimitInfo = {};
+    let retryElapsed = 0;
+    for (let attempt = 0; attempt < MAX_PROVIDER_ATTEMPTS; attempt += 1) {
+      const localRetry = consumeUsage();
+      if (localRetry !== null) return localRateLimitResponse(localRetry);
+      try {
+        providerResponse = await dependencies.fetch(GROQ_URL, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            model: MODEL,
+            messages,
+            max_completion_tokens: COMPLETION_TOKEN_LIMIT,
+            response_format: { type: "json_object" },
+          }),
+          signal: dependencies.timeoutSignal(),
+        });
+      } catch {
+        return jsonError(
+          503,
+          "service_unavailable",
+          "The AI service is temporarily unavailable.",
+        );
+      }
+      if (providerResponse.status !== 429) break;
+      const rateLimit = readRateLimitInfo(
+        providerResponse.headers,
+        dependencies.now(),
+      );
+      retryAfterSeconds = rateLimit.retryAfterSeconds;
+      rateLimitInfo = rateLimit.info;
+      if (attempt === MAX_PROVIDER_ATTEMPTS - 1) break;
+      const waitMs = rateLimit.retryAfterSeconds === undefined ||
+          rateLimit.retryAfterSeconds === 0
+        ? 200 * (attempt + 1)
+        : Math.ceil(rateLimit.retryAfterSeconds * 1_000);
+      if (
+        waitMs > MAX_RETRY_WAIT_MS || retryElapsed + waitMs > MAX_RETRY_WAIT_MS
+      ) break;
+      retryElapsed += waitMs;
+      await dependencies.sleep(waitMs);
+    }
+
+    if (!providerResponse) {
+      return jsonError(
+        503,
+        "service_unavailable",
+        "The AI service is temporarily unavailable.",
+      );
+    }
+    if (providerResponse.status === 429) {
+      const waitSeconds = retryAfterSeconds ?? 5;
+      return errorResponse(
+        429,
+        "provider_rate_limited",
+        "The AI service is busy. Please try again later.",
+        {
+          retry_after_seconds: Math.max(1, Math.ceil(waitSeconds)),
+          ...(Object.keys(rateLimitInfo).length > 0
+            ? { rate_limit: rateLimitInfo }
+            : {}),
+        },
+      );
+    }
+    if (!providerResponse.ok) {
+      return jsonError(
+        502,
+        "provider_error",
+        "The AI service could not complete this request.",
+      );
+    }
+
+    let providerBody: unknown;
+    try {
+      providerBody = await providerResponse.json();
+    } catch {
+      return jsonError(
+        502,
+        "provider_error",
+        "The AI service could not complete this request.",
+      );
+    }
+    const content = isRecord(providerBody) &&
+        Array.isArray(providerBody.choices) &&
+        isRecord(providerBody.choices[0]) &&
+        isRecord(providerBody.choices[0].message)
+      ? providerBody.choices[0].message.content
+      : undefined;
+    const result = parseProviderResult(content);
+    if (!result) {
+      return jsonError(
+        502,
+        "provider_error",
+        "The AI service returned an invalid response.",
+      );
+    }
+    const response: AiGatewayResponse = { operation: "project_intake", result };
+    boundedCacheSet(cache, cacheKey, { at: dependencies.now(), response });
+    return jsonResponse(response, 200);
+  };
+
+  return (request: Request): Promise<Response> => {
+    const current = queue.then(async () => {
+      try {
+        return await handle(request);
+      } catch {
+        return jsonError(
+          500,
+          "internal_error",
+          "The request could not be completed.",
+        );
+      }
+    });
+    queue = current.then(
+      () => undefined,
+      () => undefined,
+    );
+    return current;
+  };
+}

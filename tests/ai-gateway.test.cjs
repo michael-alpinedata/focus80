@@ -1,0 +1,285 @@
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const ts = require('typescript');
+
+const logicPath = path.resolve('supabase/functions/ai-gateway/logic.ts');
+const source = readFileSync(logicPath, 'utf8');
+const { outputText } = ts.transpileModule(source, {
+  compilerOptions: {
+    module: ts.ModuleKind.CommonJS,
+    target: ts.ScriptTarget.ES2020,
+  },
+});
+const loaded = { exports: {} };
+new Function('require', 'module', 'exports', outputText)(require, loaded, loaded.exports);
+const { createAiGateway } = loaded.exports;
+
+const validRequest = {
+  operation: 'project_intake',
+  input: {
+    message: 'Je veux apprendre la photographie.',
+    history: [],
+  },
+};
+const providerResult = {
+  assistant_message: 'Quel type de photographie souhaitez-vous apprendre ?',
+  proposal: null,
+};
+
+function setup(overrides = {}) {
+  const calls = [];
+  const state = {
+    now: 1_000,
+    userId: 'user-1',
+    authenticate: async () => ({ id: state.userId }),
+    apiKey: 'configured-server-side',
+    sleep: async () => {},
+    provider: async (_url, options) => {
+      calls.push({ url: _url, options });
+      return Response.json({
+        choices: [{ message: { content: JSON.stringify(providerResult) } }],
+      });
+    },
+    ...overrides,
+  };
+  const handler = createAiGateway({
+    authenticate: (token) => state.authenticate(token),
+    getApiKey: () => state.apiKey,
+    fetch: (...args) => state.provider(...args),
+    now: () => state.now,
+    sleep: (milliseconds) => state.sleep(milliseconds),
+    timeoutSignal: () => new AbortController().signal,
+    hash: async (value) => value,
+  });
+  const send = (body = validRequest, headers = {}) =>
+    handler(
+      new Request('https://example.test/ai-gateway', {
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer user-access-token',
+          'content-type': 'application/json',
+          ...headers,
+        },
+        body: JSON.stringify(body),
+      }),
+    );
+  return { calls, handler, send, state };
+}
+
+test('valid intake returns its typed result and sends only operation data to Groq', async () => {
+  const { calls, send } = setup();
+  const response = await send();
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.deepEqual(body, { operation: 'project_intake', result: providerResult });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://api.groq.com/openai/v1/chat/completions');
+  const providerBody = JSON.parse(calls[0].options.body);
+  assert.equal(providerBody.model, 'openai/gpt-oss-20b');
+  assert.equal(providerBody.max_completion_tokens, 650);
+  assert.deepEqual(providerBody.response_format, { type: 'json_object' });
+  assert.deepEqual(providerBody.messages.slice(1), [
+    { role: 'user', content: validRequest.input.message },
+  ]);
+  assert.equal(JSON.stringify(providerBody).includes('user-1'), false);
+  assert.equal(JSON.stringify(providerBody).includes('project_intake'), false);
+});
+
+test('malformed or unsupported input is rejected before any provider request', async () => {
+  const { calls, send } = setup();
+  for (const invalid of [
+    { operation: 'unknown', input: { message: 'Hello' } },
+    { ...validRequest, extra: 'unexpected' },
+    { operation: 'project_intake', input: { message: ' ' } },
+    { ...validRequest, input: { ...validRequest.input, history: [{ role: 'system', content: 'x' }] } },
+    { ...validRequest, input: { ...validRequest.input, unrelated_project_data: 'private' } },
+  ]) {
+    const response = await send(invalid);
+    assert.equal(response.status, 400);
+    assert.deepEqual((await response.json()).error.code, 'invalid_request');
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('missing and invalid authentication are rejected before parsing or provider use', async () => {
+  const { calls, handler } = setup({
+    authenticate: async () => null,
+  });
+  const missing = await handler(
+    new Request('https://example.test/ai-gateway', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: 'not-json',
+    }),
+  );
+  assert.equal(missing.status, 401);
+  assert.deepEqual((await missing.json()).error.code, 'unauthorized');
+  const response = await handler(
+    new Request('https://example.test/ai-gateway', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer invalid-token',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(validRequest),
+    }),
+  );
+  assert.equal(response.status, 401);
+  assert.equal(calls.length, 0);
+});
+
+test('provider and configuration failures return generic responses without upstream details', async () => {
+  const failure = setup({
+    provider: async () => new Response('private upstream diagnostic', { status: 500 }),
+  });
+  const providerResponse = await failure.send();
+  const providerBody = await providerResponse.text();
+  assert.equal(providerResponse.status, 502);
+  assert.equal(providerBody.includes('private upstream diagnostic'), false);
+
+  const missingConfig = setup({ apiKey: undefined });
+  const configResponse = await missingConfig.send();
+  const configBody = await configResponse.text();
+  assert.equal(configResponse.status, 503);
+  assert.equal(configBody.includes('GROQ_API_KEY'), false);
+  assert.equal(missingConfig.calls.length, 0);
+
+  const timedOut = setup({
+    provider: async () => {
+      throw new Error('private transport diagnostic');
+    },
+  });
+  const timeoutResponse = await timedOut.send();
+  const timeoutBody = await timeoutResponse.text();
+  assert.equal(timeoutResponse.status, 503);
+  assert.equal(timeoutBody.includes('private transport diagnostic'), false);
+});
+
+test('provider output is validated before a success response is returned', async () => {
+  const malformed = setup({
+    provider: async () =>
+      Response.json({
+        choices: [{ message: { content: JSON.stringify({ assistant_message: 'ok', proposal: { importance: 'Urgent' } }) } }],
+      }),
+  });
+  const response = await malformed.send();
+  assert.equal(response.status, 502);
+  assert.deepEqual((await response.json()).error.code, 'provider_error');
+});
+
+test('successful identical inputs are cached per user, without sharing between users', async () => {
+  const { calls, send, state } = setup();
+  await send();
+  await send();
+  state.userId = 'user-2';
+  await send();
+  assert.equal(calls.length, 2);
+});
+
+test('provider requests are serialized within an isolate', async () => {
+  let active = 0;
+  let maximumActive = 0;
+  const { send } = setup({
+    provider: async () => {
+      active += 1;
+      maximumActive = Math.max(maximumActive, active);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      active -= 1;
+      return Response.json({
+        choices: [{ message: { content: JSON.stringify(providerResult) } }],
+      });
+    },
+  });
+  const first = send();
+  const second = send({
+    operation: 'project_intake',
+    input: { message: 'Un autre projet.' },
+  });
+  await Promise.all([first, second]);
+  assert.equal(maximumActive, 1);
+});
+
+test('429 responses use bounded retries and expose only safe rate-limit metadata', async () => {
+  let attempts = 0;
+  const waits = [];
+  const { send } = setup({
+    sleep: async (milliseconds) => waits.push(milliseconds),
+    provider: async () => {
+      attempts += 1;
+      return new Response('private provider response', {
+        status: 429,
+        headers: {
+          'retry-after': '30',
+          'x-ratelimit-remaining-requests': '0',
+          'x-ratelimit-reset-tokens': '4.5s',
+        },
+      });
+    },
+  });
+  const response = await send();
+  const body = await response.text();
+  assert.equal(response.status, 429);
+  assert.equal(attempts, 1);
+  assert.deepEqual(waits, []);
+  assert.equal(body.includes('private provider response'), false);
+  assert.equal(body.includes('"remaining_requests":0'), true);
+  assert.equal(body.includes('"reset_tokens_seconds":4.5'), true);
+  assert.equal(body.includes('"retry_after_seconds":30'), true);
+});
+
+test('small retry-after values trigger at most bounded retries', async () => {
+  let attempts = 0;
+  const waits = [];
+  const { send } = setup({
+    sleep: async (milliseconds) => waits.push(milliseconds),
+    provider: async () => {
+      attempts += 1;
+      return new Response(null, { status: 429, headers: { 'retry-after': '0' } });
+    },
+  });
+  const response = await send();
+  assert.equal(response.status, 429);
+  assert.equal(attempts, 3);
+  assert.deepEqual(waits, [200, 400]);
+});
+
+test('per-isolate token usage is bounded and recovers after the rolling window', async () => {
+  const { calls, send, state } = setup();
+  let limited;
+  for (let index = 0; index < 10; index += 1) {
+    limited = await send({
+      operation: 'project_intake',
+      input: { message: `Unique intake request ${index}` },
+    });
+    if (limited.status === 429) break;
+  }
+  assert.equal(limited.status, 429);
+  assert.equal(calls.length < 10, true);
+  state.now += 60_001;
+  const afterWindow = await send({
+    operation: 'project_intake',
+    input: { message: 'A new request after the limit window.' },
+  });
+  assert.equal(afterWindow.status, 200);
+});
+
+test('preflight requests are supported and other methods are rejected', async () => {
+  const { handler } = setup();
+  const preflight = await handler(new Request('https://example.test/ai-gateway', { method: 'OPTIONS' }));
+  assert.equal(preflight.status, 204);
+  const get = await handler(new Request('https://example.test/ai-gateway', { method: 'GET' }));
+  assert.equal(get.status, 405);
+});
+
+test('Supabase verifies JWTs and the testable logic has no Deno or jsr dependencies', () => {
+  const config = readFileSync(path.resolve('supabase/config.toml'), 'utf8');
+  const wrapper = readFileSync(
+    path.resolve('supabase/functions/ai-gateway/index.ts'),
+    'utf8',
+  );
+  assert.match(config, /\[functions\.ai-gateway\]\s*verify_jwt = true/);
+  assert.doesNotMatch(source, /\bDeno\b|jsr:/);
+  assert.match(wrapper, /Deno\.serve\(handler\)/);
+});
