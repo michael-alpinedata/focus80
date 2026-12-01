@@ -4,17 +4,17 @@ Focus80 is a personal, AI-assisted mobile and web application that helps people 
 
 ## Stack
 
-TypeScript with React Native and Expo (iOS, Android, and web); Supabase for PostgreSQL, authentication, and server-side AI functions. Use npm, Jest with jest-expo and React Native Testing Library, ESLint, and Prettier.
+TypeScript with React Native and Expo (iOS, Android, and web); Supabase for PostgreSQL, authentication, and server-side AI functions. Tests use Node.js's built-in `node:test` runner.
 
 ## Commands
 
 - `npm install` - install dependencies
 - `npx expo start` - start the app locally
 - `npx expo start --web` - start the web version locally
-- `npm test` - run the whole test suite
-- `npm test -- <path>` - run one test file
-- `npm run lint` - lint the code with ESLint
-- `npm run format` - format the code with Prettier
+- `npm test` or `node --test` - run the discovered `tests/*.test.cjs` suite
+- `npm test -- tests/<file>.test.cjs` or `node --test tests/<file>.test.cjs` - run one test file
+
+The Supabase pgTAP SQL files under `supabase/tests/` are not run by `npm test`; follow the database testing instructions below to execute them.
 
 ## Environment and execution constraints
 
