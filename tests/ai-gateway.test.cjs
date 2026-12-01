@@ -157,6 +157,54 @@ test('provider and configuration failures return generic responses without upstr
   assert.equal(timeoutBody.includes('private transport diagnostic'), false);
 });
 
+test('configured credentials are absent from client responses and captured diagnostics', async () => {
+  const fakeCredentialSentinel = 'SYNTHETIC_GROQ_CREDENTIAL_FOR_TEST_ONLY';
+  const failure = setup({
+    apiKey: fakeCredentialSentinel,
+    provider: async () =>
+      new Response(`upstream diagnostic ${fakeCredentialSentinel}`, { status: 500 }),
+  });
+  const diagnosticMethods = ['debug', 'error', 'info', 'log', 'trace', 'warn'];
+  const originalMethods = new Map(
+    diagnosticMethods.map((method) => [method, console[method]]),
+  );
+  const capturedDiagnostics = [];
+  for (const method of diagnosticMethods) {
+    console[method] = (...args) => {
+      capturedDiagnostics.push(
+        args.map((value) => {
+          if (typeof value === 'string') return value;
+          try {
+            return JSON.stringify(value) ?? String(value);
+          } catch {
+            return '[unserializable diagnostic]';
+          }
+        }).join(' '),
+      );
+    };
+  }
+
+  try {
+    const response = await failure.send();
+    const responseBody = await response.text();
+    assert.equal(response.status, 502);
+    assert.equal(
+      responseBody.includes(fakeCredentialSentinel),
+      false,
+      'client response must not disclose a configured credential',
+    );
+    assert.equal(
+      capturedDiagnostics.join('\n').includes(fakeCredentialSentinel),
+      false,
+      'captured diagnostics must not disclose a configured credential',
+    );
+  } finally {
+    for (const method of diagnosticMethods) {
+      console[method] = originalMethods.get(method);
+    }
+  }
+});
+
 test('provider output is validated before a success response is returned', async () => {
   const malformed = setup({
     provider: async () =>
