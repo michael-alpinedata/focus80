@@ -7,7 +7,7 @@ const source = readFileSync(path.resolve('lib/projects.ts'), 'utf8');
 const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } });
 const loaded = { exports: {} };
 new Function('require', 'module', 'exports', outputText)(require, loaded, loaded.exports);
-const { loadProjects, saveProject, validateProjectInput } = loaded.exports;
+const { loadProjects, resolveImportanceForSave, saveProject, validateProjectInput } = loaded.exports;
 
 function client(result, error = null) {
   const calls = [];
@@ -44,6 +44,13 @@ test('project validation preserves exact types, statuses and optional deadline',
   assert.match(validateProjectInput({ ...valid, deadline: '01/12/2026' }), /AAAA-MM-JJ/i);
   assert.match(validateProjectInput({ ...valid, type: 'Pause' }), /type/i);
   assert.match(validateProjectInput({ ...valid, status: 'En pause' }), /statut/i);
+});
+
+test('importance stays unchanged until an explicit edit and neutral remains empty', () => {
+  assert.equal(resolveImportanceForSave('2', '2', false), '2');
+  assert.equal(resolveImportanceForSave('2', 'Important', true), 'Important');
+  assert.equal(resolveImportanceForSave('Prioritaire', '', true), '');
+  assert.equal(resolveImportanceForSave(undefined, '', false), '');
 });
 
 test('project migration scopes ownership and preserves project references to history', () => {

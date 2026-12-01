@@ -3,6 +3,17 @@ import type { LifeDomain } from './life-domains';
 
 export type ProjectType = 'À finalité' | 'Continu';
 export type ProjectStatus = 'Actif' | 'Terminé';
+export type ProjectImportance = 'Secondaire' | 'Important' | 'Prioritaire';
+
+export function resolveImportanceForSave(
+  existingValue: string | undefined,
+  formValue: string,
+  wasExplicitlyEdited: boolean,
+): string {
+  return existingValue !== undefined && !wasExplicitlyEdited
+    ? existingValue
+    : formValue;
+}
 
 export interface Project {
   id: string;

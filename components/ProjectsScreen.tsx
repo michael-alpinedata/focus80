@@ -1,83 +1,542 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { loadLifeDomains, type LifeDomain } from '../lib/life-domains';
-import { loadProjects, saveProject, type Project, type ProjectInput, type ProjectStatus, type ProjectType } from '../lib/projects';
+import {
+  loadProjects,
+  resolveImportanceForSave,
+  saveProject,
+  type ProjectImportance,
+  type Project,
+  type ProjectInput,
+  type ProjectStatus,
+  type ProjectType,
+} from '../lib/projects';
+import {
+  requestProjectIntake,
+  type IntakeMessage,
+  type ProjectProposal,
+} from '../lib/project-intake';
 import ProjectRoadmap from './ProjectRoadmap';
 
-interface Props { client: Pick<SupabaseClient, 'from' | 'rpc'>; onBack: () => void }
+interface Props {
+  client: Pick<SupabaseClient, 'from' | 'rpc' | 'functions'>;
+  onBack: () => void;
+}
+
 const types: ProjectType[] = ['À finalité', 'Continu'];
 const statuses: ProjectStatus[] = ['Actif', 'Terminé'];
+const importanceChoices: ProjectImportance[] = [
+  'Secondaire',
+  'Important',
+  'Prioritaire',
+];
 
 export default function ProjectsScreen({ client, onBack }: Props) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [domains, setDomains] = useState<LifeDomain[]>([]);
   const [selected, setSelected] = useState<Project | null | undefined>();
   const [editing, setEditing] = useState(false);
-  const [title, setTitle] = useState(''), [description, setDescription] = useState('');
-  const [type, setType] = useState<ProjectType>('À finalité'), [domainId, setDomainId] = useState('');
-  const [importance, setImportance] = useState(''), [deadline, setDeadline] = useState('');
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [type, setType] = useState<ProjectType | ''>('');
+  const [domainId, setDomainId] = useState('');
+  const [importance, setImportance] = useState('');
+  const [importanceTouched, setImportanceTouched] = useState(false);
+  const [deadline, setDeadline] = useState('');
   const [status, setStatus] = useState<ProjectStatus>('Actif');
-  const [error, setError] = useState(''), [loading, setLoading] = useState(true), [saving, setSaving] = useState(false);
+  const [intakeStarted, setIntakeStarted] = useState(false);
+  const [intakeAnswer, setIntakeAnswer] = useState('');
+  const [conversation, setConversation] = useState<IntakeMessage[]>([]);
+  const [assistantMessage, setAssistantMessage] = useState('');
+  const [proposal, setProposal] = useState<ProjectProposal | null>(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+
   const refresh = async () => {
     setLoading(true);
-    try { const [p, d] = await Promise.all([loadProjects(client), loadLifeDomains(client)]); setProjects(p); setDomains(d); }
-    catch (e) { setError(e instanceof Error ? e.message : 'Impossible de charger vos projets.'); }
-    finally { setLoading(false); }
+    try {
+      const [nextProjects, nextDomains] = await Promise.all([
+        loadProjects(client),
+        loadLifeDomains(client),
+      ]);
+      setProjects(nextProjects);
+      setDomains(nextDomains);
+    } catch (loadError) {
+      setError(
+        loadError instanceof Error
+          ? loadError.message
+          : 'Impossible de charger vos projets.',
+      );
+    } finally {
+      setLoading(false);
+    }
   };
-  useEffect(() => { void refresh(); }, [client]);
+
+  useEffect(() => {
+    void refresh();
+  }, [client]);
+
   const open = (project?: Project) => {
-    setSelected(project ?? null); setTitle(project?.title ?? ''); setDescription(project?.description ?? '');
-    setType(project?.type ?? types[0]); setDomainId(project?.life_domain_id ?? domains.find(d => d.is_active)?.id ?? '');
-    setImportance(project?.importance ?? ''); setDeadline(project?.deadline ?? ''); setStatus(project?.status ?? 'Actif'); setError('');
+    setSelected(project ?? null);
+    setTitle(project?.title ?? '');
+    setDescription(project?.description ?? '');
+    setType(project?.type ?? '');
+    setDomainId(
+      project?.life_domain_id ?? domains.find((domain) => domain.is_active)?.id ?? '',
+    );
+    setImportance(project?.importance ?? '');
+    setImportanceTouched(false);
+    setDeadline(project?.deadline ?? '');
+    setStatus(project?.status ?? 'Actif');
+    setIntakeStarted(false);
+    setIntakeAnswer('');
+    setConversation([]);
+    setAssistantMessage('');
+    setProposal(null);
+    setError('');
     setEditing(!project);
   };
-  const activeDomains = domains.filter(d => d.is_active);
-  const choices = activeDomains.concat(selected && !selected.life_domain.is_active ? [selected.life_domain] : []);
+
+  const activeDomains = domains.filter((domain) => domain.is_active);
+  const choices = activeDomains.concat(
+    selected && !selected.life_domain.is_active ? [selected.life_domain] : [],
+  );
+
+  const continueIntake = async (message: string) => {
+    setSaving(true);
+    setError('');
+    try {
+      const result = await requestProjectIntake(client, message, conversation);
+      setAssistantMessage(result.assistant_message);
+      setConversation((previous) => [
+        ...previous,
+        { role: 'user', content: message.trim() },
+        { role: 'assistant', content: result.assistant_message },
+      ]);
+      if (result.proposal) {
+        setProposal(result.proposal);
+        setTitle(result.proposal.title ?? '');
+        setDescription(result.proposal.description ?? '');
+        setType(result.proposal.type ?? '');
+        setImportance(result.proposal.importance ?? '');
+        setImportanceTouched(false);
+        setDeadline(result.proposal.deadline ?? '');
+        setIntakeAnswer('');
+      } else {
+        setIntakeStarted(true);
+        setIntakeAnswer('');
+      }
+    } catch (intakeError) {
+      setError(
+        intakeError instanceof Error
+          ? intakeError.message
+          : 'Impossible de continuer le guidage pour le moment.',
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const submit = async () => {
-    if (!selected && !activeDomains.length) { setError('Un domaine actif est nécessaire. Créez un domaine ou réactivez un domaine existant.'); return; }
-    const domain = choices.find(d => d.id === domainId);
-    if (!domain || (!domain.is_active && domain.id !== selected?.life_domain_id)) { setError('Choisissez un domaine actif.'); return; }
-    setSaving(true); setError('');
-    const input: ProjectInput = { title: title.trim(), description, type, life_domain_id: domainId, importance, deadline: deadline.trim() || null, status };
+    if (!selected && !proposal) return;
+    if (!selected && !activeDomains.length) {
+      setError('Un domaine actif est nécessaire. Créez un domaine ou réactivez un domaine existant.');
+      return;
+    }
+    const domain = choices.find((item) => item.id === domainId);
+    if (!domain || (!domain.is_active && domain.id !== selected?.life_domain_id)) {
+      setError('Choisissez un domaine actif.');
+      return;
+    }
+    if (!type) {
+      setError('Choisissez un type de projet.');
+      return;
+    }
+
+    setSaving(true);
+    setError('');
+    const input: ProjectInput = {
+      title: title.trim(),
+      description,
+      type,
+      life_domain_id: domainId,
+      importance: resolveImportanceForSave(
+        selected?.importance,
+        importance,
+        importanceTouched,
+      ),
+      deadline: deadline.trim() || null,
+      status,
+    };
     try {
       const saved = await saveProject(client, input, selected?.id);
       await refresh();
       setSelected(saved);
       setEditing(false);
+      setProposal(null);
+    } catch (saveError) {
+      setError(
+        saveError instanceof Error
+          ? saveError.message
+          : 'Impossible d’enregistrer ce projet.',
+      );
+    } finally {
+      setSaving(false);
     }
-    catch (e) { setError(e instanceof Error ? e.message : 'Impossible d’enregistrer ce projet.'); }
-    finally { setSaving(false); }
   };
-  return <View style={s.container}>
-    <Pressable accessibilityRole="button" onPress={onBack}><Text>Retour</Text></Pressable>
-    <Text style={s.heading}>Mes projets</Text>
-    {selected === undefined ? <><Pressable accessibilityRole="button" onPress={() => open()} style={s.button}><Text style={s.buttonText}>Créer un projet</Text></Pressable>
-      {loading ? <ActivityIndicator accessibilityLabel="Chargement des projets" /> : <ScrollView accessibilityLabel="Liste des projets">{projects.map(p => <Pressable key={p.id} accessibilityRole="button" onPress={() => open(p)} style={s.card}><Text style={s.heading}>{p.title}</Text><Text>{p.status}</Text></Pressable>)}{!projects.length ? <Text>Aucun projet pour le moment.</Text> : null}</ScrollView>}</>
-    : selected && !editing ? <ScrollView accessibilityLabel="Fiche du projet">
-      <Text style={s.heading}>{selected.title}</Text>
-      <Text>Statut : {selected.status}</Text>
-      <Text>Description : {selected.description || 'Aucune description'}</Text>
-      <Text>Type : {selected.type}</Text>
-      <Text>Domaine : {selected.life_domain.name}{selected.life_domain.is_active ? '' : ' — Désactivé'}</Text>
-      <Text>Importance : {selected.importance || 'Non renseignée'}</Text>
-      {selected.deadline ? <Text>Échéance : {selected.deadline}</Text> : <Text>Échéance : aucune</Text>}
-      {selected.status === 'Actif' ? <ProjectRoadmap client={client} projectId={selected.id} /> : null}
-      {error ? <Text accessibilityLiveRegion="polite">{error}</Text> : null}
-      <Pressable accessibilityRole="button" onPress={() => setEditing(true)} style={s.button}><Text style={s.buttonText}>Modifier</Text></Pressable>
-      <Pressable accessibilityRole="button" onPress={() => setSelected(undefined)}><Text>Retour à la liste</Text></Pressable>
-    </ScrollView>
-    : <ScrollView><Text style={s.heading}>{selected ? 'Modifier le projet' : 'Créer un projet'}</Text>
-      {([['Titre', title, setTitle], ['Description', description, setDescription], ['Importance', importance, setImportance], ['Échéance (AAAA-MM-JJ)', deadline, setDeadline]] as const).map(([label, value, setter]) =>
-        <TextInput key={label} accessibilityLabel={label} placeholder={label} value={value} onChangeText={setter} style={s.input} />)}
-      <Text>Type</Text>{types.map(v => <Pressable key={v} accessibilityRole="button" onPress={() => setType(v)}><Text>{type === v ? '✓ ' : ''}{v}</Text></Pressable>)}
-      <Text>Domaine</Text>{choices.map(d => <Pressable key={d.id} accessibilityRole="button" onPress={() => setDomainId(d.id)}><Text>{domainId === d.id ? '✓ ' : ''}{d.name}{d.is_active ? '' : ' — Désactivé'}</Text></Pressable>)}
-      {!activeDomains.length && !selected ? <Text>Un projet ne peut pas être créé sans domaine actif. Créez un domaine ou réactivez un domaine existant.</Text> : null}
-      <Text>Statut</Text>{statuses.map(v => <Pressable key={v} accessibilityRole="button" onPress={() => setStatus(v)}><Text>{status === v ? '✓ ' : ''}{v}</Text></Pressable>)}
-      {error ? <Text accessibilityLiveRegion="polite">{error}</Text> : null}
-      <Pressable accessibilityRole="button" disabled={saving || (!selected && !activeDomains.length)} onPress={submit} style={s.button}><Text style={s.buttonText}>{saving ? 'Enregistrement…' : 'Enregistrer'}</Text></Pressable>
-      <Pressable accessibilityRole="button" onPress={() => selected ? setEditing(false) : setSelected(undefined)}><Text>Annuler</Text></Pressable>
-    </ScrollView>}
-  </View>;
+
+  const selectImportance = (value: string) => {
+    setImportance(value);
+    setImportanceTouched(true);
+  };
+
+  const renderImportanceChoices = () => (
+    <View>
+      <Text style={s.label}>Importance (facultative)</Text>
+      {selected &&
+      !importanceTouched &&
+      importance !== '' &&
+      !importanceChoices.includes(importance as ProjectImportance) ? (
+        <Text style={s.helper}>
+          Valeur actuelle conservée sans classement : {importance}. Choisissez une option uniquement si vous souhaitez la modifier.
+        </Text>
+      ) : null}
+      {importanceChoices.map((choice) => (
+        <Pressable
+          key={choice}
+          accessibilityRole="button"
+          accessibilityState={{ selected: importance === choice }}
+          onPress={() => selectImportance(choice)}
+        >
+          <Text style={s.choice}>
+            {importance === choice ? '✓ ' : ''}
+            {choice}
+          </Text>
+        </Pressable>
+      ))}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ selected: importance === '' }}
+        onPress={() => selectImportance('')}
+      >
+        <Text style={s.choice}>
+          {importance === '' ? '✓ ' : ''}
+          Aucune (neutre)
+        </Text>
+      </Pressable>
+    </View>
+  );
+
+  const renderProjectFields = () => (
+    <>
+      <TextInput
+        accessibilityLabel="Titre"
+        onChangeText={setTitle}
+        placeholder="Titre"
+        style={s.input}
+        value={title}
+      />
+      <TextInput
+        accessibilityLabel="Description"
+        multiline
+        onChangeText={setDescription}
+        placeholder="Description"
+        style={[s.input, s.multiline]}
+        value={description}
+      />
+      <Text style={s.label}>Type</Text>
+      {types.map((value) => (
+        <Pressable
+          key={value}
+          accessibilityRole="button"
+          accessibilityState={{ selected: type === value }}
+          onPress={() => setType(value)}
+        >
+          <Text style={s.choice}>
+            {type === value ? '✓ ' : ''}
+            {value}
+          </Text>
+        </Pressable>
+      ))}
+      {renderImportanceChoices()}
+      {proposal?.importance_justification ? (
+        <Text style={s.helper}>
+          Pourquoi cette importance : {proposal.importance_justification}
+        </Text>
+      ) : null}
+      <TextInput
+        accessibilityLabel="Échéance (AAAA-MM-JJ)"
+        onChangeText={setDeadline}
+        placeholder="Échéance facultative (AAAA-MM-JJ)"
+        style={s.input}
+        value={deadline}
+      />
+      <Text style={s.helper}>L’échéance est facultative et indépendante de l’importance.</Text>
+      <Text style={s.label}>Domaine</Text>
+      {choices.map((domain) => (
+        <Pressable
+          key={domain.id}
+          accessibilityRole="button"
+          accessibilityState={{ selected: domainId === domain.id }}
+          onPress={() => setDomainId(domain.id)}
+        >
+          <Text style={s.choice}>
+            {domainId === domain.id ? '✓ ' : ''}
+            {domain.name}
+            {domain.is_active ? '' : ' — Désactivé'}
+          </Text>
+        </Pressable>
+      ))}
+      {!activeDomains.length && !selected ? (
+        <Text>Un projet ne peut pas être créé sans domaine actif. Créez un domaine ou réactivez un domaine existant.</Text>
+      ) : null}
+      {selected ? (
+        <>
+          <Text style={s.label}>Statut</Text>
+          {statuses.map((value) => (
+            <Pressable
+              key={value}
+              accessibilityRole="button"
+              accessibilityState={{ selected: status === value }}
+              onPress={() => setStatus(value)}
+            >
+              <Text style={s.choice}>
+                {status === value ? '✓ ' : ''}
+                {value}
+              </Text>
+            </Pressable>
+          ))}
+        </>
+      ) : null}
+      {error ? (
+        <Text accessibilityLiveRegion="polite" style={s.error}>
+          {error}
+        </Text>
+      ) : null}
+      <Pressable
+        accessibilityRole="button"
+        disabled={saving || (!selected && !activeDomains.length)}
+        onPress={submit}
+        style={s.button}
+      >
+        <Text style={s.buttonText}>
+          {saving
+            ? 'Enregistrement…'
+            : selected
+              ? 'Enregistrer les modifications'
+              : 'Confirmer et créer le projet'}
+        </Text>
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => {
+          if (selected) setEditing(false);
+          else setSelected(undefined);
+        }}
+      >
+        <Text style={s.choice}>Annuler</Text>
+      </Pressable>
+    </>
+  );
+
+  return (
+    <View style={s.container}>
+      <Pressable accessibilityRole="button" onPress={onBack}>
+        <Text>Retour</Text>
+      </Pressable>
+      <Text style={s.heading}>Mes projets</Text>
+      {selected === undefined ? (
+        <>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => open()}
+            style={s.button}
+          >
+            <Text style={s.buttonText}>Créer un projet</Text>
+          </Pressable>
+          {loading ? (
+            <ActivityIndicator accessibilityLabel="Chargement des projets" />
+          ) : (
+            <ScrollView accessibilityLabel="Liste des projets">
+              {projects.map((project) => (
+                <Pressable
+                  key={project.id}
+                  accessibilityRole="button"
+                  onPress={() => open(project)}
+                  style={s.card}
+                >
+                  <Text style={s.heading}>{project.title}</Text>
+                  <Text>{project.status}</Text>
+                </Pressable>
+              ))}
+              {!projects.length ? <Text>Aucun projet pour le moment.</Text> : null}
+            </ScrollView>
+          )}
+        </>
+      ) : selected && !editing ? (
+        <ScrollView accessibilityLabel="Fiche du projet">
+          <Text style={s.heading}>{selected.title}</Text>
+          <Text>Statut : {selected.status}</Text>
+          <Text>Description : {selected.description || 'Aucune description'}</Text>
+          <Text>Type : {selected.type}</Text>
+          <Text>
+            Domaine : {selected.life_domain.name}
+            {selected.life_domain.is_active ? '' : ' — Désactivé'}
+          </Text>
+          <Text>Importance : {selected.importance || 'Non renseignée'}</Text>
+          {selected.deadline ? (
+            <Text>Échéance : {selected.deadline}</Text>
+          ) : (
+            <Text>Échéance : aucune</Text>
+          )}
+          {selected.status === 'Actif' ? (
+            <ProjectRoadmap client={client} projectId={selected.id} />
+          ) : null}
+          {error ? (
+            <Text accessibilityLiveRegion="polite" style={s.error}>
+              {error}
+            </Text>
+          ) : null}
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => setEditing(true)}
+            style={s.button}
+          >
+            <Text style={s.buttonText}>Modifier</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => setSelected(undefined)}
+          >
+            <Text style={s.choice}>Retour à la liste</Text>
+          </Pressable>
+        </ScrollView>
+      ) : selected ? (
+        <ScrollView>
+          <Text style={s.heading}>Modifier le projet</Text>
+          {renderProjectFields()}
+        </ScrollView>
+      ) : proposal ? (
+        <ScrollView>
+          <Text style={s.heading}>Vérifiez la proposition</Text>
+          <Text style={s.message}>{assistantMessage}</Text>
+          {renderProjectFields()}
+        </ScrollView>
+      ) : intakeStarted ? (
+        <ScrollView>
+          <Text style={s.message}>{assistantMessage}</Text>
+          <TextInput
+            accessibilityLabel="Votre réponse"
+            multiline
+            onChangeText={setIntakeAnswer}
+            placeholder="Votre réponse"
+            style={[s.input, s.multiline]}
+            value={intakeAnswer}
+          />
+          {error ? (
+            <Text accessibilityLiveRegion="polite" style={s.error}>
+              {error}
+            </Text>
+          ) : null}
+          <Pressable
+            accessibilityRole="button"
+            disabled={saving || !intakeAnswer.trim()}
+            onPress={() => void continueIntake(intakeAnswer)}
+            style={s.button}
+          >
+            <Text style={s.buttonText}>
+              {saving ? 'Réponse en cours…' : 'Répondre'}
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => setSelected(undefined)}
+          >
+            <Text style={s.choice}>Annuler le guidage</Text>
+          </Pressable>
+        </ScrollView>
+      ) : (
+        <ScrollView>
+          <Text style={s.heading}>Décrivons votre projet</Text>
+          <Text style={s.message}>
+            Décrivez librement votre projet. L’assistant posera une question à la fois, puis vous pourrez vérifier les informations avant toute création.
+          </Text>
+          <TextInput
+            accessibilityLabel="Description initiale du projet"
+            multiline
+            onChangeText={setDescription}
+            placeholder="Qu’aimeriez-vous accomplir ?"
+            style={[s.input, s.multiline]}
+            value={description}
+          />
+          {error ? (
+            <Text accessibilityLiveRegion="polite" style={s.error}>
+              {error}
+            </Text>
+          ) : null}
+          <Pressable
+            accessibilityRole="button"
+            disabled={saving || !description.trim()}
+            onPress={() => void continueIntake(description)}
+            style={s.button}
+          >
+            <Text style={s.buttonText}>
+              {saving ? 'Préparation du guidage…' : 'Commencer le guidage'}
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => setSelected(undefined)}
+          >
+            <Text style={s.choice}>Annuler</Text>
+          </Pressable>
+        </ScrollView>
+      )}
+    </View>
+  );
 }
-const s = StyleSheet.create({ container: { flex: 1, alignSelf: 'center', width: '100%', maxWidth: 480, padding: 24, backgroundColor: '#fff' }, heading: { fontSize: 20, fontWeight: '600' }, button: { minHeight: 44, justifyContent: 'center', padding: 12, marginVertical: 8, backgroundColor: '#1f4d3a' }, buttonText: { color: '#fff', textAlign: 'center' }, card: { padding: 14, borderBottomWidth: 1, borderColor: '#ddd' }, input: { minHeight: 48, borderWidth: 1, borderColor: '#777', borderRadius: 6, paddingHorizontal: 12, marginTop: 12 } });
+
+const s = StyleSheet.create({
+  container: {
+    flex: 1,
+    alignSelf: 'center',
+    width: '100%',
+    maxWidth: 480,
+    padding: 24,
+    backgroundColor: '#fff',
+  },
+  heading: { fontSize: 20, fontWeight: '600' },
+  message: { marginTop: 12, marginBottom: 8, color: '#444' },
+  label: { marginTop: 14, fontWeight: '600' },
+  helper: { marginTop: 6, color: '#555' },
+  button: {
+    minHeight: 44,
+    justifyContent: 'center',
+    padding: 12,
+    marginVertical: 8,
+    backgroundColor: '#1f4d3a',
+  },
+  buttonText: { color: '#fff', textAlign: 'center' },
+  card: { padding: 14, borderBottomWidth: 1, borderColor: '#ddd' },
+  choice: { minHeight: 40, paddingVertical: 10, color: '#1f4d3a' },
+  input: {
+    minHeight: 48,
+    borderWidth: 1,
+    borderColor: '#777',
+    borderRadius: 6,
+    paddingHorizontal: 12,
+    marginTop: 12,
+  },
+  multiline: { minHeight: 112, paddingVertical: 12, textAlignVertical: 'top' },
+  error: { marginTop: 12, color: '#a11' },
+});
