@@ -88,7 +88,7 @@ Autour de l'Espace Projets gravitent **cinq moteurs fonctionnels** :
 
 * **Domaines de vie :** Les projets peuvent être rattachés à des domaines prédéfinis mais personnalisables (*Professionnel, Personnel & Famille, Maison & Quotidien, Santé & Bien-être*). Focus80 veille à un équilibre dynamique entre ces domaines (alerte douce et ajustement des recommandations en cas de déséquilibre prolongé).
 
-* **Seuil suggéré de projets actifs :** La valeur retenue est de **5 projets actifs**. La portée du seuil (globale, tous domaines confondus, ou autre périmètre) reste à décider ; ne pas déduire de cette valeur seule le périmètre de comptage. Une fois la portée décidée, le dépassement peut déclencher une suggestion douce de rééquilibrage et rendre les recommandations quotidiennes plus sélectives. Le seuil reste indicatif : il ne bloque jamais la création ni l'activité des projets. La mise en pause reste reportée en V2.
+* **Seuil suggéré de projets actifs :** Le seuil est de **5 projets actifs**, comptés globalement tous domaines confondus. Le dépassement donne uniquement lieu à une suggestion douce ; le seuil ne bloque jamais la création ni l'activité des projets. La mise en pause reste reportée en V2.
 
 ### 3.2 Création assistée et définition des objectifs
 
@@ -210,7 +210,7 @@ L'IA agit comme un **copilote bienveillant, structurant et non intrusif** :
 
 * **Modalités d'interaction (Q118) :** Communication **textuelle et vocale** dès la V1 — l'utilisateur peut saisir au clavier, dicter vocalement ses idées/réponses et écouter les réponses de l'IA.
 
-* **Fournisseur IA V1 :** Groq est le fournisseur retenu, avec le modèle `openai/gpt-oss-20b` uniquement si sa disponibilité sur le plan Free est confirmée dans le compte du propriétaire. L'usage reste limité au plan Free, sans passage automatique à une offre payante. Les requêtes d'inférence ne sont pas conservées par défaut ; Groq peut toutefois conserver des journaux jusqu'à 30 jours pour la fiabilité ou la lutte contre les abus, et le traitement/la conservation des données se fait aux États-Unis. Le propriétaire accepte ce traitement par défaut et souhaite activer Zero Data Retention (ZDR) si disponible sur son compte Free. La disponibilité du modèle sur Free et l'état effectif de ZDR doivent être vérifiés dans le compte du propriétaire avant intégration ; l'issue #54 reste ouverte jusqu'à ces vérifications.
+* **Fournisseur IA V1 :** Groq est le fournisseur retenu et la disponibilité du modèle `openai/gpt-oss-20b` sur le plan Free est confirmée. L'usage reste limité au plan Free, sans passage automatique à une offre payante. Les requêtes d'inférence ne sont pas conservées par défaut ; Groq peut toutefois conserver des journaux jusqu'à 30 jours pour la fiabilité ou la lutte contre les abus, et le traitement/la conservation des données se fait aux États-Unis. Le propriétaire accepte ce traitement par défaut ; Zero Data Retention (ZDR) est activé sur son compte Free. L'issue #54 est fermée.
 
 * **Secret du fournisseur IA :** Le secret requis est nommé `GROQ_API_KEY` et le propriétaire le provisionne dans les environnements cibles. Ne jamais demander ni enregistrer sa valeur dans le dépôt ou GitHub.
 
@@ -318,10 +318,10 @@ Conformément à la méthodologie définie (Q109–Q110), les choix techniques (
 
 Sur le plan fonctionnel, voici les détails pratiques restant à préciser lors du grooming initial avec l'agent PM :
 
-1. **Portée du seuil recommandé de projets actifs (#56) :** Le nombre retenu est de 5 projets actifs ; sa portée (globale ou autre) et sa formulation côté utilisateur restent à décider avant d'implémenter le signal. L'issue #56 reste ouverte ; ne pas déduire de la valeur seule le périmètre de comptage.
+1. **Seuil recommandé de projets actifs (#56) :** Le seuil est de 5 projets actifs, comptés globalement tous domaines confondus. Son dépassement entraîne uniquement une suggestion douce.
 
 2. **Réglages essentiels de la V1 :** Lister précisément les quelques paramètres exposés dès la V1 dans l'écran de réglages (ex. : personnalisation des domaines de vie, activation/désactivation des notifications contextuelles, préférences vocales).
 
 3. **Consultation de l'historique projet en V1 :** Définir l'ergonomie simple permettant de consulter au sein d'un projet les actions déjà terminées, les propositions d'actions refusées et les idées mises de côté (avant l'arrivée du Coffre à victoires global en V2).
 
-4. **Vérifications du compte Groq avant l'intégration IA (#54, #8) :** Le propriétaire doit confirmer que `openai/gpt-oss-20b` est disponible sur son plan Free et vérifier si ZDR y est disponible et effectivement activé. L'issue #54 reste ouverte jusqu'à ces vérifications ; l'issue #8 reste bloquée et n'est pas débloquée par ces décisions documentées.
+4. **Vérifications du compte Groq avant l'intégration IA (#54, #8) :** La disponibilité de `openai/gpt-oss-20b` sur le plan Free et l'activation de ZDR sont confirmées. L'issue #54 est fermée ; l'issue #8 a été fusionnée et fermée. Ce point est résolu.
