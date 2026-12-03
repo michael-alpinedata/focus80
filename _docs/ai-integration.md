@@ -12,11 +12,10 @@ token with Supabase Auth before it considers a provider request.
 The server maps exactly two routes to internal operation identities:
 `POST /functions/v1/ai-gateway/project-intake` maps to `project_intake`, and
 `POST /functions/v1/ai-gateway/roadmap-proposal` maps to `roadmap_proposal`.
-Every other path or suffix is rejected before authentication. The
-`roadmap_proposal` route is registered for #10 but intentionally returns a
-controlled not-implemented response until that issue defines its behavior.
+Every other path or suffix is rejected before authentication. Operation
+identity is derived from the route and is never accepted from the client.
 
-The only implemented V1 operation is `project_intake`. Its request body is:
+The `project_intake` request contract remains:
 
 ```json
 {
@@ -30,10 +29,9 @@ The only implemented V1 operation is `project_intake`. Its request body is:
 }
 ```
 
-The operation is derived from the route, never from the client payload.
-Additional top-level fields—including operation, prompt, model, provider, or
-budget controls—are rejected. The response retains the server-derived
-operation identity:
+Additional fields—including operation, prompt, model, provider, or budget
+controls—are rejected. The response retains the server-derived operation
+identity:
 
 ```json
 {
@@ -59,24 +57,53 @@ user selects their own domain. The function never creates or activates a
 project. The client cannot select prompts, model, token budget, or provider
 policy.
 
-Issue #10 must define an explicit request/response contract before implementing
-`roadmap_proposal`; it must not silently broaden this operation's input or
-response.
+The `roadmap_proposal` request body is:
+
+```json
+{
+  "input": {
+    "project_id": "00000000-0000-4000-8000-000000000001",
+    "message": "Propose a gradual initial roadmap for this project.",
+    "history": [
+      { "role": "assistant", "content": "What would be a useful milestone?" },
+      { "role": "user", "content": "Publish a first small version." }
+    ]
+  }
+}
+```
+
+`input.project_id` must be a UUID and `input.message` must contain 1–4,000
+characters. `history` is optional and follows the same limits as intake:
+eight user/assistant messages maximum, 1,200 characters per message and 5,000
+characters total. Only `project_id`, `message`, and optional `history` are
+accepted in `input`; extra fields at any level are rejected before provider
+use. The route fixes the internal operation as `roadmap_proposal`. The project
+ID is used for request isolation/cache identity and is not sent to Groq.
+
+The response contains the server-derived operation identity and a result with
+`assistant_message` and either a null `proposal` or an object containing only
+`steps`. Each step contains exactly `name`, `description`, and
+`milestone_date`: name is nonempty, description is a string (possibly empty),
+and milestone date is a valid `YYYY-MM-DD` date or null. Proposal fields never
+include weight, status, position, or database identifiers. The gateway does
+not persist steps; the client presents the proposal for review and writes only
+after explicit user approval. The client cannot select a prompt, model,
+completion budget, or provider policy.
 
 ## Provider and safeguards
 
 The selected provider is Groq and the selected model is
 `openai/gpt-oss-20b`. The provider is called through its Chat Completions
 endpoint without an SDK. Each operation has an explicit
-`max_completion_tokens` value; intake currently uses 650. Other operations
-must choose their own value. Owner-requested examples in the 400–800 range
-are examples only, not a universal default.
+`max_completion_tokens` value: intake uses 650 and roadmap proposals use 800.
+These are operation-specific limits, not a universal default.
 
-Prompts include only the current intake message and the limited conversation
-history needed to continue that intake. Keep operational prompts targeted at
-1,000–2,500 input tokens. The model's official 131,072-token context window is
-not a target: the owner-reported Free TPM quota makes the practical request
-budget much smaller.
+Prompts include only the current operation's user message and the limited
+conversation history needed to continue it. Roadmap proposals receive no
+project database row or project ID at the provider boundary. Keep operational
+prompts targeted at 1,000–2,500 input tokens. The model's official
+131,072-token context window is not a target: the owner-reported Free TPM
+quota makes the practical request budget much smaller.
 
 The `GROQ_API_KEY` is read only from the server-side Supabase Function secret.
 It is not an Expo dependency or public environment variable. The key, provider

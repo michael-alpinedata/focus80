@@ -8,6 +8,12 @@ export type ProjectIntakeInput = {
   history?: IntakeMessage[];
 };
 
+export type RoadmapProposalInput = {
+  project_id: string;
+  message: string;
+  history?: IntakeMessage[];
+};
+
 type AiOperation = "project_intake" | "roadmap_proposal";
 
 const ROUTES: Record<string, AiOperation> = {
@@ -29,6 +35,18 @@ export type AiGatewayResponse = {
   result: {
     assistant_message: string;
     proposal: ProjectProposal | null;
+  };
+} | {
+  operation: "roadmap_proposal";
+  result: {
+    assistant_message: string;
+    proposal: {
+      steps: Array<{
+        name: string;
+        description: string;
+        milestone_date: string | null;
+      }>;
+    } | null;
   };
 };
 
@@ -57,6 +75,7 @@ type CacheEntry = { at: number; response: AiGatewayResponse };
 
 const MODEL = "openai/gpt-oss-20b";
 const COMPLETION_TOKEN_LIMIT = 650;
+const ROADMAP_COMPLETION_TOKEN_LIMIT = 800;
 const MAX_REQUESTS_PER_MINUTE = 12;
 const MAX_TOKENS_PER_MINUTE = 5_500;
 const USAGE_WINDOW_MS = 60_000;
@@ -72,6 +91,11 @@ Pose une seule question ciblée à la fois, uniquement pour une information util
 Quand les informations sont suffisantes, propose un récapitulatif à confirmer. N'invente aucune valeur: les champs inconnus restent null. L'importance est facultative et doit être exactement Secondaire, Important ou Prioritaire, ou null si elle n'est pas décidée. La date d'échéance est facultative et indépendante de l'importance.
 N'inclus pas d'identifiant de domaine de vie: il appartient à l'utilisateur de choisir parmi ses domaines.
 Réponds en français et retourne uniquement un objet JSON avec exactement ces clés: assistant_message (chaîne concise), proposal (null ou objet avec title, description, type, importance, importance_justification, deadline). type vaut À finalité, Continu ou null; importance vaut Secondaire, Important, Prioritaire ou null; deadline est une date AAAA-MM-JJ ou null. Tous les champs de proposal sont présents; les champs non déterminés valent null.`;
+
+const ROADMAP_SYSTEM_PROMPT =
+  `Tu aides l'utilisateur à définir le parcours initial d'un projet Focus80 déjà créé.
+À partir de son message et de l'historique fourni, propose une suite d'étapes concrètes, progressives et bienveillantes. La proposition est uniquement soumise à l'examen de l'utilisateur : ne prétends jamais qu'elle est enregistrée ou activée.
+Réponds en français et retourne uniquement un objet JSON avec exactement ces clés : assistant_message (chaîne concise), proposal (null ou objet contenant uniquement steps). Chaque étape contient exactement name (chaîne non vide), description (chaîne, éventuellement vide) et milestone_date (date réelle AAAA-MM-JJ ou null). N'ajoute aucun statut, poids, ordre, position, identifiant ni autre champ. Utilise null si aucun jalon précis ne peut être proposé.`;
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -102,7 +126,39 @@ function hasOnlyKeys(value: Record<string, unknown>, keys: string[]): boolean {
   return Object.keys(value).every((key) => keys.includes(key));
 }
 
-function validateInput(value: unknown): ProjectIntakeInput | null {
+function validateHistory(value: unknown): IntakeMessage[] | null {
+  if (!Array.isArray(value) || value.length > 8) return null;
+  for (const item of value) {
+    if (
+      !isRecord(item) ||
+      !hasOnlyKeys(item, ["role", "content"]) ||
+      (item.role !== "user" && item.role !== "assistant") ||
+      typeof item.content !== "string" ||
+      item.content.trim().length === 0 ||
+      item.content.length > 1_200
+    ) {
+      return null;
+    }
+  }
+  if (
+    value.reduce(
+      (size, item) => size + (item as IntakeMessage).content.length,
+      0,
+    ) > 5_000
+  ) {
+    return null;
+  }
+  return value as IntakeMessage[];
+}
+
+function validateMessage(value: unknown): string | null {
+  return typeof value === "string" && value.trim().length > 0 &&
+      value.length <= 4_000
+    ? value
+    : null;
+}
+
+function validateIntakeInput(value: unknown): ProjectIntakeInput | null {
   if (
     !isRecord(value) ||
     !hasOnlyKeys(value, ["input"]) ||
@@ -112,36 +168,43 @@ function validateInput(value: unknown): ProjectIntakeInput | null {
   }
   if (!hasOnlyKeys(value.input, ["message", "history"])) return null;
   const { message, history } = value.input;
+  const validatedMessage = validateMessage(message);
+  if (validatedMessage === null) return null;
+  const validatedHistory = history === undefined
+    ? undefined
+    : validateHistory(history);
+  if (history !== undefined && validatedHistory === null) return null;
+  return { message: validatedMessage, history: validatedHistory ?? undefined };
+}
+
+function validateRoadmapInput(value: unknown): RoadmapProposalInput | null {
   if (
-    typeof message !== "string" || message.trim().length === 0 ||
-    message.length > 4_000
+    !isRecord(value) ||
+    !hasOnlyKeys(value, ["input"]) ||
+    !isRecord(value.input) ||
+    !hasOnlyKeys(value.input, ["project_id", "message", "history"])
   ) {
     return null;
   }
-  if (history !== undefined) {
-    if (!Array.isArray(history) || history.length > 8) return null;
-    for (const item of history) {
-      if (
-        !isRecord(item) ||
-        !hasOnlyKeys(item, ["role", "content"]) ||
-        (item.role !== "user" && item.role !== "assistant") ||
-        typeof item.content !== "string" ||
-        item.content.trim().length === 0 ||
-        item.content.length > 1_200
-      ) {
-        return null;
-      }
-    }
-    if (
-      history.reduce(
-        (size, item) => size + (item as IntakeMessage).content.length,
-        0,
-      ) > 5_000
-    ) {
-      return null;
-    }
+  const { project_id, message, history } = value.input;
+  const validatedMessage = validateMessage(message);
+  if (
+    typeof project_id !== "string" ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+      .test(project_id) ||
+    validatedMessage === null
+  ) {
+    return null;
   }
-  return { message, history: history as IntakeMessage[] | undefined };
+  const validatedHistory = history === undefined
+    ? undefined
+    : validateHistory(history);
+  if (history !== undefined && validatedHistory === null) return null;
+  return {
+    project_id,
+    message: validatedMessage,
+    history: validatedHistory ?? undefined,
+  };
 }
 
 function parseDurationSeconds(value: string | null): number | undefined {
@@ -221,7 +284,7 @@ function isValidDate(value: string): boolean {
 
 function parseProviderResult(
   content: unknown,
-): AiGatewayResponse["result"] | null {
+): Extract<AiGatewayResponse, { operation: "project_intake" }>["result"] | null {
   if (typeof content !== "string") return null;
   let value: unknown;
   try {
@@ -284,6 +347,65 @@ function parseProviderResult(
   };
 }
 
+function parseRoadmapProviderResult(
+  content: unknown,
+): Extract<AiGatewayResponse, { operation: "roadmap_proposal" }>["result"] | null {
+  if (typeof content !== "string") return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(content);
+  } catch {
+    return null;
+  }
+  if (
+    !isRecord(value) ||
+    !hasOnlyKeys(value, ["assistant_message", "proposal"]) ||
+    typeof value.assistant_message !== "string" ||
+    value.assistant_message.trim().length === 0 ||
+    value.assistant_message.length > 1_200
+  ) {
+    return null;
+  }
+  if (value.proposal === null) {
+    return { assistant_message: value.assistant_message, proposal: null };
+  }
+  if (
+    !isRecord(value.proposal) ||
+    !hasOnlyKeys(value.proposal, ["steps"]) ||
+    !Array.isArray(value.proposal.steps)
+  ) {
+    return null;
+  }
+  const steps: Array<{
+    name: string;
+    description: string;
+    milestone_date: string | null;
+  }> = [];
+  for (const step of value.proposal.steps) {
+    if (
+      !isRecord(step) ||
+      !hasOnlyKeys(step, ["name", "description", "milestone_date"]) ||
+      typeof step.name !== "string" ||
+      step.name.trim().length === 0 ||
+      typeof step.description !== "string" ||
+      (step.milestone_date !== null &&
+        (typeof step.milestone_date !== "string" ||
+          !isValidDate(step.milestone_date)))
+    ) {
+      return null;
+    }
+    steps.push({
+      name: step.name,
+      description: step.description,
+      milestone_date: step.milestone_date,
+    });
+  }
+  return {
+    assistant_message: value.assistant_message,
+    proposal: { steps },
+  };
+}
+
 function boundedCacheSet(
   cache: Map<string, CacheEntry>,
   key: string,
@@ -300,12 +422,13 @@ function boundedCacheSet(
 
 function estimateTokens(
   messages: Array<{ role: string; content: string }>,
+  completionTokenLimit: number,
 ): number {
   const promptCharacters = messages.reduce(
     (total, message) => total + message.content.length,
     0,
   );
-  return Math.ceil(promptCharacters / 4) + COMPLETION_TOKEN_LIMIT;
+  return Math.ceil(promptCharacters / 4) + completionTokenLimit;
 }
 
 function jsonError(status: number, code: string, message: string): Response {
@@ -374,15 +497,6 @@ export function createAiGateway(
       return jsonError(401, "unauthorized", "Authentication is required.");
     }
 
-    if (operation === "roadmap_proposal") {
-      return errorResponse(
-        501,
-        "operation_not_implemented",
-        "This AI operation is not available yet.",
-        { operation },
-      );
-    }
-
     const contentType = request.headers.get("content-type")
       ?.split(";")[0]
       .trim()
@@ -404,7 +518,9 @@ export function createAiGateway(
         "The request body must be valid JSON.",
       );
     }
-    const input = validateInput(body);
+    const input = operation === "project_intake"
+      ? validateIntakeInput(body)
+      : validateRoadmapInput(body);
     if (!input) {
       return jsonError(
         400,
@@ -441,11 +557,19 @@ export function createAiGateway(
     }
 
     const messages = [
-      { role: "system", content: SYSTEM_PROMPT },
+      {
+        role: "system",
+        content: operation === "project_intake"
+          ? SYSTEM_PROMPT
+          : ROADMAP_SYSTEM_PROMPT,
+      },
       ...(input.history ?? []).map(({ role, content }) => ({ role, content })),
       { role: "user", content: input.message },
     ];
-    const estimatedTokens = estimateTokens(messages);
+    const completionTokenLimit = operation === "project_intake"
+      ? COMPLETION_TOKEN_LIMIT
+      : ROADMAP_COMPLETION_TOKEN_LIMIT;
+    const estimatedTokens = estimateTokens(messages, completionTokenLimit);
     const consumeUsage = (): number | null => {
       const currentTime = dependencies.now();
       while (usage.length > 0 && currentTime - usage[0].at >= USAGE_WINDOW_MS) {
@@ -497,7 +621,7 @@ export function createAiGateway(
           body: JSON.stringify({
             model: MODEL,
             messages,
-            max_completion_tokens: COMPLETION_TOKEN_LIMIT,
+            max_completion_tokens: completionTokenLimit,
             response_format: { type: "json_object" },
           }),
           signal: dependencies.timeoutSignal(),
@@ -573,15 +697,28 @@ export function createAiGateway(
         isRecord(providerBody.choices[0].message)
       ? providerBody.choices[0].message.content
       : undefined;
-    const result = parseProviderResult(content);
-    if (!result) {
-      return jsonError(
-        502,
-        "provider_error",
-        "The AI service returned an invalid response.",
-      );
+    let response: AiGatewayResponse;
+    if (operation === "project_intake") {
+      const result = parseProviderResult(content);
+      if (!result) {
+        return jsonError(
+          502,
+          "provider_error",
+          "The AI service returned an invalid response.",
+        );
+      }
+      response = { operation, result };
+    } else {
+      const result = parseRoadmapProviderResult(content);
+      if (!result) {
+        return jsonError(
+          502,
+          "provider_error",
+          "The AI service returned an invalid response.",
+        );
+      }
+      response = { operation, result };
     }
-    const response: AiGatewayResponse = { operation: "project_intake", result };
     boundedCacheSet(cache, cacheKey, { at: dependencies.now(), response });
     return jsonResponse(response, 200);
   };
