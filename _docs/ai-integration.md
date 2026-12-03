@@ -9,12 +9,17 @@ and is tested by Node's `node --test` harness. `supabase/config.toml` enables
 JWT verification for this function. The handler also validates the bearer
 token with Supabase Auth before it considers a provider request.
 
-The V1 allowlist contains exactly one operation: `project_intake`. The request
-is:
+The server maps exactly two routes to internal operation identities:
+`POST /functions/v1/ai-gateway/project-intake` maps to `project_intake`, and
+`POST /functions/v1/ai-gateway/roadmap-proposal` maps to `roadmap_proposal`.
+Every other path or suffix is rejected before authentication. The
+`roadmap_proposal` route is registered for #10 but intentionally returns a
+controlled not-implemented response until that issue defines its behavior.
+
+The only implemented V1 operation is `project_intake`. Its request body is:
 
 ```json
 {
-  "operation": "project_intake",
   "input": {
     "message": "A free-form description or next answer",
     "history": [
@@ -25,9 +30,21 @@ is:
 }
 ```
 
+The operation is derived from the route, never from the client payload.
+Additional top-level fields—including operation, prompt, model, provider, or
+budget controls—are rejected. The response retains the server-derived
+operation identity:
+
+```json
+{
+  "operation": "project_intake",
+  "result": {}
+}
+```
+
 `history` is optional and limited to eight prior user/assistant messages,
 1,200 characters per message, and 5,000 characters total. The current message
-is limited to 4,000 characters. Extra fields and unsupported operations are
+is limited to 4,000 characters. Extra fields and unsupported intake input are
 rejected. No user ID, project database row, unrelated project data, or secret
 is included in the provider request body. The API key is used only in the
 provider Authorization header.
@@ -42,9 +59,9 @@ user selects their own domain. The function never creates or activates a
 project. The client cannot select prompts, model, token budget, or provider
 policy.
 
-Future consuming issues add their own allowlisted operation and explicit
-request/response contract; they must not silently broaden this operation's
-input or response.
+Issue #10 must define an explicit request/response contract before implementing
+`roadmap_proposal`; it must not silently broaden this operation's input or
+response.
 
 ## Provider and safeguards
 

@@ -17,7 +17,6 @@ new Function('require', 'module', 'exports', outputText)(require, loaded, loaded
 const { createAiGateway } = loaded.exports;
 
 const validRequest = {
-  operation: 'project_intake',
   input: {
     message: 'Je veux apprendre la photographie.',
     history: [],
@@ -53,9 +52,13 @@ function setup(overrides = {}) {
     timeoutSignal: () => new AbortController().signal,
     hash: async (value) => value,
   });
-  const send = (body = validRequest, headers = {}) =>
+  const send = (
+    body = validRequest,
+    headers = {},
+    route = '/functions/v1/ai-gateway/project-intake',
+  ) =>
     handler(
-      new Request('https://example.test/ai-gateway', {
+      new Request(`https://example.test${route}`, {
         method: 'POST',
         headers: {
           authorization: 'Bearer user-access-token',
@@ -90,9 +93,15 @@ test('valid intake returns its typed result and sends only operation data to Gro
 test('malformed or unsupported input is rejected before any provider request', async () => {
   const { calls, send } = setup();
   for (const invalid of [
-    { operation: 'unknown', input: { message: 'Hello' } },
     { ...validRequest, extra: 'unexpected' },
-    { operation: 'project_intake', input: { message: ' ' } },
+    { ...validRequest, operation: 'project_intake' },
+    { ...validRequest, prompt: 'client prompt' },
+    { ...validRequest, model: 'client model' },
+    { ...validRequest, provider: 'client provider' },
+    { ...validRequest, budget: 999 },
+    { ...validRequest, max_completion_tokens: 999 },
+    { input: { ...validRequest.input, operation: 'project_intake' } },
+    { input: { message: ' ' } },
     { ...validRequest, input: { ...validRequest.input, history: [{ role: 'system', content: 'x' }] } },
     { ...validRequest, input: { ...validRequest.input, unrelated_project_data: 'private' } },
   ]) {
@@ -108,7 +117,7 @@ test('missing and invalid authentication are rejected before parsing or provider
     authenticate: async () => null,
   });
   const missing = await handler(
-    new Request('https://example.test/ai-gateway', {
+    new Request('https://example.test/functions/v1/ai-gateway/project-intake', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: 'not-json',
@@ -117,7 +126,7 @@ test('missing and invalid authentication are rejected before parsing or provider
   assert.equal(missing.status, 401);
   assert.deepEqual((await missing.json()).error.code, 'unauthorized');
   const response = await handler(
-    new Request('https://example.test/ai-gateway', {
+    new Request('https://example.test/functions/v1/ai-gateway/project-intake', {
       method: 'POST',
       headers: {
         authorization: 'Bearer invalid-token',
@@ -242,7 +251,6 @@ test('provider requests are serialized within an isolate', async () => {
   });
   const first = send();
   const second = send({
-    operation: 'project_intake',
     input: { message: 'Un autre projet.' },
   });
   await Promise.all([first, second]);
@@ -298,7 +306,6 @@ test('per-isolate token usage is bounded and recovers after the rolling window',
   let limited;
   for (let index = 0; index < 10; index += 1) {
     limited = await send({
-      operation: 'project_intake',
       input: { message: `Unique intake request ${index}` },
     });
     if (limited.status === 429) break;
@@ -307,7 +314,6 @@ test('per-isolate token usage is bounded and recovers after the rolling window',
   assert.equal(calls.length < 10, true);
   state.now += 60_001;
   const afterWindow = await send({
-    operation: 'project_intake',
     input: { message: 'A new request after the limit window.' },
   });
   assert.equal(afterWindow.status, 200);
@@ -315,10 +321,52 @@ test('per-isolate token usage is bounded and recovers after the rolling window',
 
 test('preflight requests are supported and other methods are rejected', async () => {
   const { handler } = setup();
-  const preflight = await handler(new Request('https://example.test/ai-gateway', { method: 'OPTIONS' }));
+  const route = 'https://example.test/functions/v1/ai-gateway/project-intake';
+  const preflight = await handler(new Request(route, { method: 'OPTIONS' }));
   assert.equal(preflight.status, 204);
-  const get = await handler(new Request('https://example.test/ai-gateway', { method: 'GET' }));
+  const get = await handler(new Request(route, { method: 'GET' }));
   assert.equal(get.status, 405);
+});
+
+test('roadmap proposal route is server-mapped but remains unimplemented', async () => {
+  const { calls, send } = setup();
+  const response = await send(
+    {},
+    {},
+    '/functions/v1/ai-gateway/roadmap-proposal',
+  );
+  assert.equal(response.status, 501);
+  assert.deepEqual(await response.json(), {
+    error: {
+      code: 'operation_not_implemented',
+      message: 'This AI operation is not available yet.',
+      operation: 'roadmap_proposal',
+    },
+  });
+  assert.equal(calls.length, 0);
+});
+
+test('unknown paths and suffixes are rejected before authentication or provider use', async () => {
+  let authenticationCalls = 0;
+  const { calls, send } = setup({
+    authenticate: async () => {
+      authenticationCalls += 1;
+      return { id: 'user-1' };
+    },
+  });
+  for (const route of [
+    '/functions/v1/ai-gateway',
+    '/functions/v1/ai-gateway/unknown',
+    '/functions/v1/ai-gateway/project-intake/',
+    '/functions/v1/ai-gateway/roadmap-proposal/extra',
+    '/other/project-intake',
+  ]) {
+    const response = await send(validRequest, {}, route);
+    assert.equal(response.status, 404);
+    assert.deepEqual((await response.json()).error.code, 'route_not_found');
+  }
+  assert.equal(authenticationCalls, 0);
+  assert.equal(calls.length, 0);
 });
 
 test('Supabase verifies JWTs and the testable logic has no Deno or jsr dependencies', () => {

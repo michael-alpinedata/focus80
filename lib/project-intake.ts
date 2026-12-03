@@ -90,9 +90,8 @@ export async function requestProjectIntake(
 
   let response: Awaited<ReturnType<IntakeClient['functions']['invoke']>>;
   try {
-    response = await client.functions.invoke('ai-gateway', {
+    response = await client.functions.invoke('ai-gateway/project-intake', {
       body: {
-        operation: 'project_intake',
         input: { message: trimmedMessage, history: priorMessages },
       },
     });
