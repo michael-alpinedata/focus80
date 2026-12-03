@@ -4,7 +4,7 @@
 begin;
 set local search_path = extensions, public, auth;
 
-select plan(35);
+select plan(37);
 
 insert into auth.users (id, email) values
   ('11111111-1111-1111-1111-111111111111', 'action-owner@example.test'),
@@ -214,6 +214,28 @@ select is(
   (select count(*) from public.project_actions),
   3::bigint,
   'an owner can read all actions in their project'
+);
+insert into public.project_actions (
+  id, project_id, step_id, title, status, rejection_reason
+)
+values (
+  '77777777-7777-7777-7777-777777777774',
+  '33333333-3333-3333-3333-333333333333',
+  '44444444-4444-4444-4444-444444444442',
+  'A smaller refused proposal',
+  'Refusée',
+  null
+);
+select results_eq(
+  $$select status, rejection_reason, completed_at, weight from public.project_actions
+    where id = '77777777-7777-7777-7777-777777777774'$$,
+  $$select 'Refusée'::text, null::text, null::timestamptz, 1::numeric$$,
+  'a refusal can be inserted without a reason, remains incomplete, and uses the default weight'
+);
+select is(
+  (select count(*) from public.project_actions where status = 'Refusée'),
+  2::bigint,
+  'repeated refusals preserve the existing refusal history'
 );
 set local request.jwt.claim.sub = '22222222-2222-2222-2222-222222222222';
 insert into public.project_actions (id, project_id, step_id, title)

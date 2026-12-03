@@ -26,6 +26,7 @@ import {
   type StepStatus,
 } from '../lib/project-steps';
 import {
+  requestReplacementActionProposal,
   requestNextActionProposal,
   type NextActionProposal,
 } from '../lib/project-actions-ai';
@@ -33,6 +34,7 @@ import {
   createManualProjectAction,
   confirmNextProjectAction,
   loadActiveProjectAction,
+  refuseNextProjectAction,
   type ProjectAction,
 } from '../lib/project-actions';
 
@@ -99,6 +101,8 @@ export default function ProjectRoadmap({
   const [manualActionNewStep, setManualActionNewStep] = useState(false);
   const [manualStepName, setManualStepName] = useState('');
   const [manualStepDescription, setManualStepDescription] = useState('');
+  const [nextActionRejectionReason, setNextActionRejectionReason] = useState('');
+  const [replacementPending, setReplacementPending] = useState(false);
 
   const refresh = useCallback(async (): Promise<ProjectStep[] | null> => {
     try {
@@ -129,6 +133,8 @@ export default function ProjectRoadmap({
     setNextActionProposal(null);
     setNextActionAssistantMessage('');
     setNextActionMessage('');
+    setNextActionRejectionReason('');
+    setReplacementPending(false);
     setEditingNextAction(false);
     setManualActionOpen(false);
     void refresh();
@@ -281,17 +287,23 @@ export default function ProjectRoadmap({
     setNextActionSaving(true);
     setError('');
     try {
-      const result = await requestNextActionProposal(
-        client,
-        projectId,
-        currentStep.id,
-        nextActionMessage.trim() || undefined,
-      );
+      const result = replacementPending
+        ? await requestReplacementActionProposal(client, projectId, currentStep.id)
+        : await requestNextActionProposal(
+          client,
+          projectId,
+          currentStep.id,
+          nextActionMessage.trim() || undefined,
+        );
       setNextActionAssistantMessage(result.assistant_message);
       setNextActionProposal(result.proposal);
       if (result.proposal) {
         setNextActionTitle(result.proposal.title);
         setNextActionDescription(result.proposal.description);
+        setNextActionRejectionReason('');
+        setReplacementPending(false);
+      } else if (replacementPending) {
+        setError('La proposition refusée a été conservée, mais aucune nouvelle proposition n’est disponible. Réessayez.');
       }
     } catch (e) {
       try {
@@ -300,12 +312,83 @@ export default function ProjectRoadmap({
           setActiveAction(existingAction);
           setNextActionProposal(null);
           setNextActionAssistantMessage('');
+          setReplacementPending(false);
           return;
         }
       } catch {
         // Keep the original request error when the active action cannot be reloaded.
       }
-      setError(e instanceof Error ? e.message : 'Impossible de proposer la prochaine action.');
+      const reason = e instanceof Error ? e.message : 'Impossible de proposer la prochaine action.';
+      setError(replacementPending
+        ? `La proposition refusée a été conservée. ${reason} Réessayez.`
+        : reason);
+    } finally {
+      setNextActionSaving(false);
+    }
+  };
+
+  const replaceNextAction = async () => {
+    if (!currentStep || !nextActionProposal || activeAction || nextActionSaving) return;
+    setNextActionSaving(true);
+    setError('');
+    const refusedProposal = editingNextAction
+      ? {
+        ...nextActionProposal,
+        title: nextActionTitle,
+        description: nextActionDescription,
+      }
+      : nextActionProposal;
+    try {
+      await refuseNextProjectAction(
+        client,
+        projectId,
+        currentStep.id,
+        refusedProposal,
+        nextActionRejectionReason,
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Impossible de conserver cette proposition refusée.');
+      setNextActionSaving(false);
+      return;
+    }
+
+    setNextActionProposal(null);
+    setNextActionAssistantMessage('La proposition a été conservée comme refusée.');
+    setNextActionMessage('');
+    setNextActionRejectionReason('');
+    setEditingNextAction(false);
+    setReplacementPending(true);
+
+    try {
+      const result = await requestReplacementActionProposal(
+        client,
+        projectId,
+        currentStep.id,
+      );
+      setNextActionAssistantMessage(result.assistant_message);
+      setNextActionProposal(result.proposal);
+      if (result.proposal) {
+        setNextActionTitle(result.proposal.title);
+        setNextActionDescription(result.proposal.description);
+        setReplacementPending(false);
+      } else {
+        setError('La proposition refusée a été conservée, mais aucune nouvelle proposition n’est disponible. Réessayez.');
+      }
+    } catch (e) {
+      try {
+        const existingAction = await loadActiveProjectAction(client, projectId);
+        if (existingAction) {
+          setActiveAction(existingAction);
+          setReplacementPending(false);
+          return;
+        }
+      } catch {
+        // Keep the replacement error if the active action cannot be reloaded.
+      }
+      const reason = e instanceof Error
+        ? e.message
+        : 'Impossible de proposer une action de remplacement.';
+      setError(`La proposition refusée a été conservée. ${reason} Réessayez.`);
     } finally {
       setNextActionSaving(false);
     }
@@ -332,6 +415,8 @@ export default function ProjectRoadmap({
       setNextActionProposal(null);
       setNextActionAssistantMessage('');
       setNextActionMessage('');
+      setNextActionRejectionReason('');
+      setReplacementPending(false);
       setEditingNextAction(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Impossible d’enregistrer la prochaine action.');
@@ -570,6 +655,21 @@ export default function ProjectRoadmap({
                   >
                     <Text>{nextActionSaving ? 'Enregistrement…' : 'Confirmer la prochaine action'}</Text>
                   </Pressable>
+                  <TextInput
+                    accessibilityLabel="Raison du refus (facultative)"
+                    maxLength={1_200}
+                    onChangeText={setNextActionRejectionReason}
+                    placeholder="Raison du refus (facultative)"
+                    style={styles.input}
+                    value={nextActionRejectionReason}
+                  />
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={nextActionSaving}
+                    onPress={() => void replaceNextAction()}
+                  >
+                    <Text>{nextActionSaving ? 'Conservation…' : 'Remplacer cette proposition'}</Text>
+                  </Pressable>
                 </View>
               ) : (
                 <>
@@ -586,7 +686,13 @@ export default function ProjectRoadmap({
                     disabled={nextActionSaving}
                     onPress={() => void requestNextAction()}
                   >
-                    <Text>{nextActionSaving ? 'Préparation…' : 'Proposer la prochaine action'}</Text>
+                    <Text>
+                      {nextActionSaving
+                        ? 'Préparation…'
+                        : replacementPending
+                        ? 'Réessayer le remplacement'
+                        : 'Proposer la prochaine action'}
+                    </Text>
                   </Pressable>
                 </>
               )}

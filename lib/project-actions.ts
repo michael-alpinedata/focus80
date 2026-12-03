@@ -184,6 +184,64 @@ export async function confirmNextProjectAction(
   });
 }
 
+export async function refuseNextProjectAction(
+  client: ProjectActionsClient,
+  projectId: string,
+  stepId: string,
+  proposal: NextActionProposal,
+  rejectionReason?: string,
+): Promise<ProjectAction> {
+  if (
+    !isUuid(projectId) ||
+    !isUuid(stepId) ||
+    !validateProposal(proposal) ||
+    (rejectionReason !== undefined && typeof rejectionReason !== 'string')
+  ) {
+    throw new Error('La proposition à refuser est invalide.');
+  }
+
+  if (await loadActiveProjectAction(client, projectId)) {
+    throw new Error('Une action est déjà active pour ce projet.');
+  }
+
+  const { data: currentStep, error: stepError } = await client
+    .from('project_steps')
+    .select('id')
+    .eq('id', stepId)
+    .eq('project_id', projectId)
+    .eq('status', 'En cours')
+    .maybeSingle();
+  if (stepError || !currentStep) {
+    throw new Error('L’étape en cours de ce projet est indisponible.');
+  }
+
+  const reason = rejectionReason?.trim() || null;
+  const { data, error } = await client
+    .from('project_actions')
+    .insert({
+      project_id: projectId,
+      step_id: stepId,
+      title: proposal.title,
+      description: proposal.description,
+      completion_criteria: proposal.completion_criteria,
+      estimated_duration_minutes: proposal.estimated_duration_minutes ?? null,
+      status: 'Refusée',
+      rejection_reason: reason,
+      completed_at: null,
+    })
+    .select(actionFields)
+    .single();
+  const refusedAction = !error && data ? parseProjectAction(data) : null;
+  if (
+    !refusedAction ||
+    refusedAction.project_id !== projectId ||
+    refusedAction.step_id !== stepId
+  ) {
+    throw new Error('Impossible de conserver cette proposition refusée.');
+  }
+  return refusedAction;
+}
+
 export async function createManualProjectAction(
   client: ProjectActionsClient,
   projectId: string,

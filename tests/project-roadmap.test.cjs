@@ -30,7 +30,7 @@ const proposal = {
   estimated_duration_minutes: 20,
 };
 
-function createHarness(initialOverrides = {}) {
+function createHarness(initialOverrides = {}, behavior = {}) {
   const states = [
     [currentStep],
     62.5,
@@ -73,7 +73,7 @@ function createHarness(initialOverrides = {}) {
   }
   const initialized = states.map(() => true);
   let hookIndex = 0;
-  const calls = { confirm: [], manual: [], saveStep: [] };
+  const calls = { confirm: [], manual: [], saveStep: [], refuse: [], replace: [] };
   const action = {
     id: 'action-1',
     project_id: currentStep.project_id,
@@ -131,6 +131,11 @@ function createHarness(initialOverrides = {}) {
         assistant_message: '',
         proposal,
       }),
+      requestReplacementActionProposal: async (...args) => {
+        calls.replace.push(args);
+        if (behavior.replace) return behavior.replace(...args);
+        return { assistant_message: 'Voici une autre proposition.', proposal };
+      },
     },
     '../lib/project-roadmap-ai': {
       requestRoadmapProposal: async () => ({ assistant_message: '', proposal: null }),
@@ -145,6 +150,11 @@ function createHarness(initialOverrides = {}) {
         return action;
       },
       loadActiveProjectAction: async () => null,
+      refuseNextProjectAction: async (...args) => {
+        calls.refuse.push(args);
+        if (behavior.refuse) return behavior.refuse(...args);
+        return {};
+      },
     },
   };
   const loaded = { exports: {} };
@@ -241,6 +251,92 @@ test('cancelling proposal edits performs no action confirmation', () => {
   assert.equal(harness.calls.confirm.length, 0);
   assert.equal(harness.calls.manual.length, 0);
   assert.equal(harness.calls.saveStep.length, 0);
+});
+
+test('replacement persists the edited refusal before the gateway with an optional reason', async () => {
+  const harness = createHarness({
+    19: proposal,
+    20: 'Voici la proposition.',
+  });
+  let tree = harness.render();
+  findButton(tree, 'Modifier la proposition').props.onPress();
+  tree = harness.render();
+  findInput(tree, 'Titre de la prochaine action').props.onChangeText('Plan modifié');
+  findInput(tree, 'Description de la prochaine action (facultative)').props.onChangeText('Description modifiée');
+  findInput(tree, 'Raison du refus (facultative)').props.onChangeText('  Trop ambitieux  ');
+  tree = harness.render();
+  await findButton(tree, 'Remplacer cette proposition').props.onPress();
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.deepEqual(harness.calls.refuse[0].slice(1), [
+    currentStep.project_id,
+    currentStep.id,
+    {
+      ...proposal,
+      title: 'Plan modifié',
+      description: 'Description modifiée',
+    },
+    '  Trop ambitieux  ',
+  ]);
+  assert.equal(harness.calls.replace.length, 1);
+  assert.deepEqual(harness.calls.replace[0].slice(1), [
+    currentStep.project_id,
+    currentStep.id,
+  ]);
+  assert.equal(harness.calls.confirm.length, 0);
+  assert.equal(harness.calls.manual.length, 0);
+  assert.equal(harness.calls.refuse[0][4], '  Trop ambitieux  ');
+});
+
+test('a failed replacement keeps the refusal, exposes retry, and only activates after explicit confirmation', async () => {
+  let replacementCount = 0;
+  const harness = createHarness({ 19: proposal }, {
+    replace: async () => {
+      replacementCount += 1;
+      if (replacementCount === 1) throw new Error('Gateway indisponible.');
+      return { assistant_message: 'Nouvelle proposition.', proposal: {
+        ...proposal,
+        title: 'Proposition de remplacement',
+      } };
+    },
+  });
+  let tree = harness.render();
+  await findButton(tree, 'Remplacer cette proposition').props.onPress();
+  await new Promise(resolve => setImmediate(resolve));
+  tree = harness.render();
+  assert.equal(harness.calls.refuse.length, 1);
+  assert.equal(harness.calls.replace.length, 1);
+  assert.ok(textContent(tree).join(' ').includes('conservée'));
+  assert.equal(harness.calls.confirm.length, 0);
+
+  await findButton(tree, 'Réessayer le remplacement').props.onPress();
+  await new Promise(resolve => setImmediate(resolve));
+  tree = harness.render();
+  assert.equal(harness.calls.replace.length, 2);
+  assert.equal(harness.calls.refuse.length, 1);
+  assert.equal(harness.calls.confirm.length, 0);
+  await findButton(tree, 'Confirmer la prochaine action').props.onPress();
+  assert.equal(harness.calls.confirm.length, 1);
+  assert.equal(harness.calls.confirm[0][3].title, 'Proposition de remplacement');
+});
+
+test('an empty replacement response states that refusal was saved and permits retry', async () => {
+  const harness = createHarness({ 19: proposal }, {
+    replace: async () => ({
+      assistant_message: 'Aucune proposition disponible.',
+      proposal: null,
+    }),
+  });
+  let tree = harness.render();
+  await findButton(tree, 'Remplacer cette proposition').props.onPress();
+  await new Promise(resolve => setImmediate(resolve));
+  tree = harness.render();
+  assert.equal(harness.calls.refuse.length, 1);
+  assert.equal(harness.calls.replace.length, 1);
+  assert.ok(textContent(tree).join(' ').includes('aucune nouvelle proposition'));
+  assert.equal(harness.calls.confirm.length, 0);
+  assert.equal(harness.calls.manual.length, 0);
+  findButton(tree, 'Réessayer le remplacement');
 });
 
 test('manual action form accepts existing steps and requires DoD and confirmation', async () => {
