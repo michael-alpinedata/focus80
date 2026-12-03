@@ -32,6 +32,26 @@ new Function('require', 'module', 'exports', contextOutput)(
   loadedContext.exports,
 );
 const { createNextActionContextLoader } = loadedContext.exports;
+const replacementContextSource = readFileSync(
+  path.resolve('supabase/functions/ai-gateway/replace-action-context.ts'),
+  'utf8',
+);
+const { outputText: replacementContextOutput } = ts.transpileModule(
+  replacementContextSource,
+  {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2020,
+    },
+  },
+);
+const loadedReplacementContext = { exports: {} };
+new Function('require', 'module', 'exports', replacementContextOutput)(
+  require,
+  loadedReplacementContext,
+  loadedReplacementContext.exports,
+);
+const { createReplacementContextLoader } = loadedReplacementContext.exports;
 
 const validRequest = {
   input: {
@@ -73,10 +93,26 @@ const nextActionContext = {
     step_description: 'Rassembler quelques réalisations représentatives.',
   },
 };
+const replacementContext = {
+  status: 'ready',
+  context: {
+    project_title: 'Créer un portfolio',
+    project_description: 'Mettre en ligne une première sélection de travaux.',
+    step_name: 'Préparer une première version',
+    step_description: 'Rassembler quelques réalisations représentatives.',
+    refusals: [{
+      title: 'Créer un site complet',
+      description: 'Construire toutes les pages avant publication.',
+      completion_criteria: 'Le site complet est publié.',
+      rejection_reason: 'Trop ambitieux pour commencer.',
+    }],
+  },
+};
 
 function setup(overrides = {}) {
   const calls = [];
   const contextCalls = [];
+  const replacementContextCalls = [];
   const state = {
     now: 1_000,
     userId: 'user-1',
@@ -84,9 +120,14 @@ function setup(overrides = {}) {
     apiKey: 'configured-server-side',
     sleep: async () => {},
     contextResult: nextActionContext,
+    replacementContextResult: replacementContext,
     loadNextActionContext: async (...args) => {
       contextCalls.push(args);
       return state.contextResult;
+    },
+    loadReplacementContext: async (...args) => {
+      replacementContextCalls.push(args);
+      return state.replacementContextResult;
     },
     provider: async (_url, options) => {
       calls.push({ url: _url, options });
@@ -99,6 +140,7 @@ function setup(overrides = {}) {
   const handler = createAiGateway({
     authenticate: (token) => state.authenticate(token),
     loadNextActionContext: (...args) => state.loadNextActionContext(...args),
+    loadReplacementContext: (...args) => state.loadReplacementContext(...args),
     getApiKey: () => state.apiKey,
     fetch: (...args) => state.provider(...args),
     now: () => state.now,
@@ -122,7 +164,7 @@ function setup(overrides = {}) {
         body: JSON.stringify(body),
       }),
     );
-  return { calls, contextCalls, handler, send, state };
+  return { calls, contextCalls, replacementContextCalls, handler, send, state };
 }
 
 test('valid intake returns its typed result and sends only operation data to Groq', async () => {
@@ -167,30 +209,37 @@ test('malformed or unsupported input is rejected before any provider request', a
 });
 
 test('missing and invalid authentication are rejected before parsing or provider use', async () => {
-  const { calls, handler } = setup({
+  const { calls, contextCalls, replacementContextCalls, handler } = setup({
     authenticate: async () => null,
   });
-  const missing = await handler(
-    new Request('https://example.test/functions/v1/ai-gateway/project-intake', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: 'not-json',
-    }),
-  );
-  assert.equal(missing.status, 401);
-  assert.deepEqual((await missing.json()).error.code, 'unauthorized');
-  const response = await handler(
-    new Request('https://example.test/functions/v1/ai-gateway/project-intake', {
-      method: 'POST',
-      headers: {
-        authorization: 'Bearer invalid-token',
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify(validRequest),
-    }),
-  );
-  assert.equal(response.status, 401);
+  for (const route of [
+    '/functions/v1/ai-gateway/project-intake',
+    '/functions/v1/ai-gateway/replace-action',
+  ]) {
+    const missing = await handler(
+      new Request(`https://example.test${route}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: 'not-json',
+      }),
+    );
+    assert.equal(missing.status, 401);
+    assert.deepEqual((await missing.json()).error.code, 'unauthorized');
+    const response = await handler(
+      new Request(`https://example.test${route}`, {
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer invalid-token',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(validRequest),
+      }),
+    );
+    assert.equal(response.status, 401);
+  }
   assert.equal(calls.length, 0);
+  assert.equal(contextCalls.length, 0);
+  assert.equal(replacementContextCalls.length, 0);
 });
 
 test('provider and configuration failures return generic responses without upstream details', async () => {
@@ -531,6 +580,163 @@ test('next-action route uses authenticated project and current-step context with
   }
 });
 
+test('replace-action route uses the bounded project refusal history without sending IDs to Groq', async () => {
+  const projectId = '123e4567-e89b-12d3-a456-426614174000';
+  const stepId = '123e4567-e89b-12d3-a456-426614174001';
+  const { calls, replacementContextCalls, send } = setup({
+    provider: async (_url, options) => {
+      calls.push({ url: _url, options });
+      return Response.json({
+        choices: [{ message: { content: JSON.stringify(nextActionProviderResult) } }],
+      });
+    },
+  });
+  const response = await send(
+    { input: { project_id: projectId, step_id: stepId } },
+    {},
+    '/functions/v1/ai-gateway/replace-action',
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    operation: 'replace_action',
+    result: nextActionProviderResult,
+  });
+  assert.deepEqual(replacementContextCalls, [['user-access-token', projectId, stepId]]);
+  const providerBody = JSON.parse(calls[0].options.body);
+  assert.equal(providerBody.model, 'openai/gpt-oss-20b');
+  assert.equal(providerBody.max_completion_tokens, 650);
+  const prompt = providerBody.messages[1].content;
+  assert.match(prompt, /Trop ambitieux pour commencer/);
+  assert.match(prompt, /Créer un site complet/);
+  for (const privateValue of [projectId, stepId, 'user-1', 'database-id']) {
+    assert.equal(JSON.stringify(providerBody).includes(privateValue), false);
+  }
+});
+
+test('replace-action payload is an ID-only allowlist and invalid contexts prevent provider requests', async () => {
+  const { calls, replacementContextCalls, send, state } = setup();
+  const validInput = {
+    project_id: '123e4567-e89b-12d3-a456-426614174000',
+    step_id: '123e4567-e89b-12d3-a456-426614174001',
+  };
+  for (const input of [
+    {},
+    { project_id: validInput.project_id },
+    { ...validInput, message: 'not permitted' },
+    { ...validInput, rejection_reason: 'not permitted' },
+    { ...validInput, project_id: 'not-a-uuid' },
+    { ...validInput, prompt: 'forbidden' },
+    { ...validInput, model: 'forbidden' },
+    { ...validInput, provider: 'forbidden' },
+    { ...validInput, budget: 50 },
+    { ...validInput, user_id: 'forbidden' },
+    { ...validInput, id: 'database-id' },
+  ]) {
+    const response = await send(
+      { input },
+      {},
+      '/functions/v1/ai-gateway/replace-action',
+    );
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).error.code, 'invalid_request');
+  }
+  const expandedRoot = await send(
+    { input: validInput, operation: 'replace_action' },
+    {},
+    '/functions/v1/ai-gateway/replace-action',
+  );
+  assert.equal(expandedRoot.status, 400);
+  assert.equal(replacementContextCalls.length, 0);
+  assert.equal(calls.length, 0);
+
+  state.replacementContextResult = { status: 'invalid_context' };
+  const invalidContext = await send(
+    { input: validInput },
+    {},
+    '/functions/v1/ai-gateway/replace-action',
+  );
+  assert.equal(invalidContext.status, 404);
+  assert.equal(calls.length, 0);
+
+  state.replacementContextResult = { status: 'active_action_exists' };
+  const activeResponse = await send(
+    { input: validInput },
+    {},
+    '/functions/v1/ai-gateway/replace-action',
+  );
+  assert.equal(activeResponse.status, 409);
+  assert.equal((await activeResponse.json()).error.code, 'active_action_exists');
+  assert.equal(calls.length, 0);
+});
+
+test('replacement context loader applies session RLS, validates current project step, and bounds same-project refusals', async () => {
+  const projectId = '123e4567-e89b-12d3-a456-426614174000';
+  const stepId = '123e4567-e89b-12d3-a456-426614174001';
+  const calls = [];
+  const loader = createReplacementContextLoader({
+    supabaseUrl: 'https://project.example.test',
+    anonKey: 'public-anon-key',
+    fetch: async (url, options) => {
+      const requestUrl = new URL(url);
+      calls.push({ requestUrl, options });
+      if (options.headers.Authorization !== 'Bearer owner-token') {
+        return Response.json([]);
+      }
+      if (requestUrl.pathname.endsWith('/project_actions')) {
+        return requestUrl.searchParams.get('status') === 'eq.Active'
+          ? Response.json([])
+          : Response.json(Array.from({ length: 5 }, (_, index) => ({
+            title: `Rassembler le portfolio ${index + 1}`,
+            description: 'x'.repeat(1_000),
+            completion_criteria: 'Un résultat complet est en ligne.',
+            rejection_reason: 'Trop vaste.',
+          })));
+      }
+      if (requestUrl.pathname.endsWith('/projects')) {
+        return Response.json([{
+          id: projectId,
+          title: 'Portfolio',
+          description: 'Une sélection de réalisations.',
+        }]);
+      }
+      if (requestUrl.pathname.endsWith('/project_steps')) {
+        return Response.json([{
+          id: stepId,
+          project_id: projectId,
+          name: 'Préparer',
+          description: 'Choisir quelques réalisations.',
+        }]);
+      }
+      return new Response(null, { status: 404 });
+    },
+  });
+  const result = await loader('owner-token', projectId, stepId);
+  assert.equal(result.status, 'ready');
+  assert.equal(result.context.refusals.length, 4);
+  assert.equal(result.context.refusals[0].description.length, 800);
+  assert.equal(result.context.refusals[0].title, 'Rassembler le portfolio 1');
+  assert.equal(calls.length, 4);
+  assert.ok(calls.every(call => call.options.headers.apikey === 'public-anon-key'));
+  assert.ok(calls.every(call => call.options.headers.Authorization === 'Bearer owner-token'));
+  const refusedQuery = calls.find(call =>
+    call.requestUrl.pathname.endsWith('/project_actions') &&
+    call.requestUrl.searchParams.get('status') === 'eq.Refusée',
+  );
+  assert.equal(refusedQuery.requestUrl.searchParams.get('project_id'), `eq.${projectId}`);
+  assert.equal(refusedQuery.requestUrl.searchParams.get('limit'), '4');
+  assert.equal(refusedQuery.requestUrl.searchParams.get('order'), 'created_at.desc');
+  assert.equal(
+    refusedQuery.requestUrl.searchParams.get('select'),
+    'title,description,completion_criteria,rejection_reason',
+  );
+  for (const privateValue of [projectId, stepId, 'owner-token']) {
+    assert.equal(JSON.stringify(result.context).includes(privateValue), false);
+  }
+
+  const foreignProject = await loader('other-user-token', projectId, stepId);
+  assert.deepEqual(foreignProject, { status: 'invalid_context' });
+});
+
 test('next-action payload rejects missing, extra, malformed, or oversized fields before context/provider use', async () => {
   const { calls, contextCalls, send, state } = setup();
   const validInput = {
@@ -770,6 +976,7 @@ test('unknown paths and suffixes are rejected before authentication or provider 
     '/functions/v1/ai-gateway/project-intake/',
     '/functions/v1/ai-gateway/roadmap-proposal/extra',
     '/functions/v1/ai-gateway/next-action/extra',
+    '/functions/v1/ai-gateway/replace-action/extra',
     '/other/project-intake',
   ]) {
     const response = await send(validRequest, {}, route);

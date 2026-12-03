@@ -10,7 +10,10 @@ const { outputText } = ts.transpileModule(source, {
 });
 const loaded = { exports: {} };
 new Function('require', 'module', 'exports', outputText)(require, loaded, loaded.exports);
-const { requestNextActionProposal } = loaded.exports;
+const {
+  requestNextActionProposal,
+  requestReplacementActionProposal,
+} = loaded.exports;
 
 const projectId = '123e4567-e89b-12d3-a456-426614174000';
 const stepId = '123e4567-e89b-12d3-a456-426614174001';
@@ -177,4 +180,53 @@ test('next-action client rejects provider fields outside the public proposal con
       /indisponible/,
     );
   }
+});
+
+test('replacement client sends only project and step IDs and validates the dedicated response operation', async () => {
+  const calls = [];
+  const replacementResult = { ...result, operation: 'replace_action' };
+  const response = await requestReplacementActionProposal({
+    functions: {
+      invoke: async (...args) => {
+        calls.push(args);
+        return { data: replacementResult, error: null };
+      },
+    },
+  }, projectId, stepId);
+  assert.deepEqual(response, result.result);
+  assert.deepEqual(calls, [[
+    'ai-gateway/replace-action',
+    { body: { input: { project_id: projectId, step_id: stepId } } },
+  ]]);
+  assert.deepEqual(Object.keys(calls[0][1].body.input).sort(), ['project_id', 'step_id']);
+
+  await assert.rejects(requestReplacementActionProposal({
+    functions: {
+      invoke: async () => ({ data: result, error: null }),
+    },
+  }, projectId, stepId), /indisponible/);
+});
+
+test('replacement client rejects invalid identifiers and reports a null proposal as a valid empty response', async () => {
+  let calls = 0;
+  const client = {
+    functions: {
+      invoke: async () => {
+        calls += 1;
+        return {
+          data: {
+            operation: 'replace_action',
+            result: { assistant_message: 'Aucune proposition disponible.', proposal: null },
+          },
+          error: null,
+        };
+      },
+    },
+  };
+  await assert.rejects(requestReplacementActionProposal(client, 'bad-id', stepId));
+  assert.deepEqual(
+    await requestReplacementActionProposal(client, projectId, stepId),
+    { assistant_message: 'Aucune proposition disponible.', proposal: null },
+  );
+  assert.equal(calls, 1);
 });

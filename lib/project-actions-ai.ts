@@ -50,11 +50,14 @@ function validateHistory(history: NextActionMessage[]): NextActionMessage[] {
   return validated;
 }
 
-function parseResult(value: unknown): NextActionProposalResult | null {
+function parseResult(
+  value: unknown,
+  operation: 'next_action' | 'replace_action',
+): NextActionProposalResult | null {
   if (
     !isRecord(value) ||
     !hasOnlyKeys(value, ['operation', 'result']) ||
-    value.operation !== 'next_action' ||
+    value.operation !== operation ||
     !isRecord(value.result) ||
     !hasOnlyKeys(value.result, ['assistant_message', 'proposal']) ||
     typeof value.result.assistant_message !== 'string' ||
@@ -139,9 +142,36 @@ export async function requestNextActionProposal(
   if (response.error) {
     throw new Error('Impossible de proposer la prochaine action.');
   }
-  const result = parseResult(response.data);
+  const result = parseResult(response.data, 'next_action');
   if (!result) {
     throw new Error('La réponse de l’assistant est indisponible. Réessayez.');
+  }
+  return result;
+}
+
+export async function requestReplacementActionProposal(
+  client: NextActionClient,
+  projectId: string,
+  stepId: string,
+): Promise<NextActionProposalResult> {
+  if (!isUuid(projectId) || !isUuid(stepId)) {
+    throw new Error('La demande de remplacement est invalide.');
+  }
+
+  let response: Awaited<ReturnType<NextActionClient['functions']['invoke']>>;
+  try {
+    response = await client.functions.invoke('ai-gateway/replace-action', {
+      body: { input: { project_id: projectId, step_id: stepId } },
+    });
+  } catch {
+    throw new Error('Impossible de proposer une action de remplacement.');
+  }
+  if (response.error) {
+    throw new Error('Impossible de proposer une action de remplacement.');
+  }
+  const result = parseResult(response.data, 'replace_action');
+  if (!result) {
+    throw new Error('La réponse de remplacement est indisponible. Réessayez.');
   }
   return result;
 }
