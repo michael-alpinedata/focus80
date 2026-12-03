@@ -30,6 +30,7 @@ import {
   type NextActionProposal,
 } from '../lib/project-actions-ai';
 import {
+  createManualProjectAction,
   confirmNextProjectAction,
   loadActiveProjectAction,
   type ProjectAction,
@@ -86,6 +87,18 @@ export default function ProjectRoadmap({
   const [nextActionAssistantMessage, setNextActionAssistantMessage] = useState('');
   const [nextActionMessage, setNextActionMessage] = useState('');
   const [nextActionSaving, setNextActionSaving] = useState(false);
+  const [editingNextAction, setEditingNextAction] = useState(false);
+  const [nextActionTitle, setNextActionTitle] = useState('');
+  const [nextActionDescription, setNextActionDescription] = useState('');
+  const [manualActionOpen, setManualActionOpen] = useState(false);
+  const [manualActionSaving, setManualActionSaving] = useState(false);
+  const [manualActionTitle, setManualActionTitle] = useState('');
+  const [manualActionDescription, setManualActionDescription] = useState('');
+  const [manualActionCriteria, setManualActionCriteria] = useState('');
+  const [manualActionStepId, setManualActionStepId] = useState('');
+  const [manualActionNewStep, setManualActionNewStep] = useState(false);
+  const [manualStepName, setManualStepName] = useState('');
+  const [manualStepDescription, setManualStepDescription] = useState('');
 
   const refresh = useCallback(async (): Promise<ProjectStep[] | null> => {
     try {
@@ -116,6 +129,8 @@ export default function ProjectRoadmap({
     setNextActionProposal(null);
     setNextActionAssistantMessage('');
     setNextActionMessage('');
+    setEditingNextAction(false);
+    setManualActionOpen(false);
     void refresh();
   }, [refresh]);
 
@@ -274,6 +289,10 @@ export default function ProjectRoadmap({
       );
       setNextActionAssistantMessage(result.assistant_message);
       setNextActionProposal(result.proposal);
+      if (result.proposal) {
+        setNextActionTitle(result.proposal.title);
+        setNextActionDescription(result.proposal.description);
+      }
     } catch (e) {
       try {
         const existingAction = await loadActiveProjectAction(client, projectId);
@@ -301,16 +320,123 @@ export default function ProjectRoadmap({
         client,
         projectId,
         currentStep.id,
-        nextActionProposal,
+        editingNextAction
+          ? {
+            ...nextActionProposal,
+            title: nextActionTitle,
+            description: nextActionDescription,
+          }
+          : nextActionProposal,
       );
       setActiveAction(savedAction);
       setNextActionProposal(null);
       setNextActionAssistantMessage('');
       setNextActionMessage('');
+      setEditingNextAction(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Impossible d’enregistrer la prochaine action.');
     } finally {
       setNextActionSaving(false);
+    }
+  };
+
+  const editNextAction = () => {
+    if (!nextActionProposal) return;
+    setNextActionTitle(nextActionProposal.title);
+    setNextActionDescription(nextActionProposal.description);
+    setEditingNextAction(true);
+    setError('');
+  };
+
+  const cancelNextActionEdit = () => {
+    if (!nextActionProposal) return;
+    setNextActionTitle(nextActionProposal.title);
+    setNextActionDescription(nextActionProposal.description);
+    setEditingNextAction(false);
+    setError('');
+  };
+
+  const startManualAction = () => {
+    setManualActionTitle('');
+    setManualActionDescription('');
+    setManualActionCriteria('');
+    setManualActionStepId('');
+    setManualActionNewStep(false);
+    setManualStepName('');
+    setManualStepDescription('');
+    setManualActionOpen(true);
+    setError('');
+  };
+
+  const cancelManualAction = () => {
+    setManualActionOpen(false);
+    setManualActionNewStep(false);
+    setManualActionStepId('');
+    setError('');
+  };
+
+  const saveManualAction = async () => {
+    if (!manualActionTitle.trim()) {
+      setError('Le titre de l’action est requis.');
+      return;
+    }
+    if (!manualActionCriteria.trim()) {
+      setError('Les critères de fin sont requis pour une action manuelle.');
+      return;
+    }
+    if (manualActionNewStep && !manualStepName.trim()) {
+      setError('Le nom de la nouvelle étape est requis.');
+      return;
+    }
+    if (!manualActionNewStep && !manualActionStepId) {
+      setError('Choisissez une étape en cours ou à venir.');
+      return;
+    }
+
+    setManualActionSaving(true);
+    setError('');
+    let createdStep = false;
+    try {
+      const currentAction = await loadActiveProjectAction(client, projectId);
+      if (currentAction) {
+        setActiveAction(currentAction);
+        cancelManualAction();
+        return;
+      }
+
+      const selectedStep = manualActionNewStep
+        ? await saveProjectStep(client, {
+          project_id: projectId,
+          name: manualStepName,
+          description: manualStepDescription,
+          milestone_date: null,
+          status: currentStep ? 'À venir' : 'En cours',
+        })
+        : steps.find(step => step.id === manualActionStepId);
+      if (!selectedStep) {
+        setError('Choisissez une étape en cours ou à venir de ce projet.');
+        return;
+      }
+      createdStep = manualActionNewStep;
+      const savedAction = await createManualProjectAction(
+        client,
+        projectId,
+        selectedStep.id,
+        {
+          title: manualActionTitle,
+          description: manualActionDescription,
+          completion_criteria: manualActionCriteria,
+        },
+      );
+      if (createdStep) await refresh();
+      setActiveAction(savedAction);
+      setManualActionOpen(false);
+      setManualActionNewStep(false);
+    } catch (e) {
+      if (createdStep) await refresh();
+      setError(e instanceof Error ? e.message : 'Impossible d’enregistrer l’action manuelle.');
+    } finally {
+      setManualActionSaving(false);
     }
   };
 
@@ -384,44 +510,186 @@ export default function ProjectRoadmap({
           ) : null}
         </View>
       ) : null}
-      {!activeAction && actionsLoaded && currentStep ? (
+      {!activeAction && actionsLoaded ? (
         <View>
-          <Text style={styles.heading}>Prochaine action pour {currentStep.name}</Text>
-          {nextActionAssistantMessage ? <Text>{nextActionAssistantMessage}</Text> : null}
-          {nextActionProposal ? (
+          {currentStep ? (
+            <>
+              <Text style={styles.heading}>Prochaine action pour {currentStep.name}</Text>
+              {nextActionAssistantMessage ? <Text>{nextActionAssistantMessage}</Text> : null}
+              {nextActionProposal ? (
+                <View style={styles.step}>
+                  {editingNextAction ? (
+                    <>
+                      <TextInput
+                        accessibilityLabel="Titre de la prochaine action"
+                        onChangeText={setNextActionTitle}
+                        placeholder="Titre"
+                        style={styles.input}
+                        value={nextActionTitle}
+                      />
+                      <TextInput
+                        accessibilityLabel="Description de la prochaine action (facultative)"
+                        multiline
+                        onChangeText={setNextActionDescription}
+                        placeholder="Description (facultative)"
+                        style={[styles.input, styles.multiline]}
+                        value={nextActionDescription}
+                      />
+                    </>
+                  ) : (
+                    <>
+                      <Text style={styles.title}>{nextActionProposal.title}</Text>
+                      {nextActionProposal.description ? <Text>{nextActionProposal.description}</Text> : null}
+                    </>
+                  )}
+                  <Text>{nextActionProposal.completion_criteria}</Text>
+                  {nextActionProposal.estimated_duration_minutes !== undefined ? (
+                    <Text>Durée estimée : {nextActionProposal.estimated_duration_minutes} min</Text>
+                  ) : null}
+                  {editingNextAction ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      disabled={nextActionSaving}
+                      onPress={cancelNextActionEdit}
+                    >
+                      <Text>Annuler la modification</Text>
+                    </Pressable>
+                  ) : (
+                    <Pressable
+                      accessibilityRole="button"
+                      disabled={nextActionSaving}
+                      onPress={editNextAction}
+                    >
+                      <Text>Modifier la proposition</Text>
+                    </Pressable>
+                  )}
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={nextActionSaving}
+                    onPress={() => void confirmNextAction()}
+                  >
+                    <Text>{nextActionSaving ? 'Enregistrement…' : 'Confirmer la prochaine action'}</Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <>
+                  <TextInput
+                    accessibilityLabel="Précision facultative pour la prochaine action"
+                    maxLength={4_000}
+                    onChangeText={setNextActionMessage}
+                    placeholder="Précision facultative"
+                    style={styles.input}
+                    value={nextActionMessage}
+                  />
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={nextActionSaving}
+                    onPress={() => void requestNextAction()}
+                  >
+                    <Text>{nextActionSaving ? 'Préparation…' : 'Proposer la prochaine action'}</Text>
+                  </Pressable>
+                </>
+              )}
+            </>
+          ) : null}
+          {!manualActionOpen ? (
+            <Pressable
+              accessibilityRole="button"
+              disabled={manualActionSaving || nextActionSaving}
+              onPress={startManualAction}
+            >
+              <Text>Créer une action manuellement</Text>
+            </Pressable>
+          ) : (
             <View style={styles.step}>
-              <Text style={styles.title}>{nextActionProposal.title}</Text>
-              {nextActionProposal.description ? <Text>{nextActionProposal.description}</Text> : null}
-              <Text>{nextActionProposal.completion_criteria}</Text>
-              {nextActionProposal.estimated_duration_minutes !== undefined ? (
-                <Text>Durée estimée : {nextActionProposal.estimated_duration_minutes} min</Text>
+              <Text style={styles.heading}>Nouvelle action manuelle</Text>
+              <TextInput
+                accessibilityLabel="Titre de l’action manuelle"
+                onChangeText={setManualActionTitle}
+                placeholder="Titre de l’action"
+                style={styles.input}
+                value={manualActionTitle}
+              />
+              <TextInput
+                accessibilityLabel="Description de l’action manuelle (facultative)"
+                multiline
+                onChangeText={setManualActionDescription}
+                placeholder="Description (facultative)"
+                style={[styles.input, styles.multiline]}
+                value={manualActionDescription}
+              />
+              <TextInput
+                accessibilityLabel="Critères de fin de l’action manuelle"
+                multiline
+                onChangeText={setManualActionCriteria}
+                placeholder="Critères de fin (requis)"
+                style={[styles.input, styles.multiline]}
+                value={manualActionCriteria}
+              />
+              <Text>Rattacher à une étape du projet</Text>
+              {steps.filter(step => step.status === 'En cours' || step.status === 'À venir').map(step => (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: manualActionStepId === step.id }}
+                  key={step.id}
+                  onPress={() => {
+                    setManualActionStepId(step.id);
+                    setManualActionNewStep(false);
+                  }}
+                >
+                  <Text>{manualActionStepId === step.id ? '✓ ' : ''}{step.name} — {step.status}</Text>
+                </Pressable>
+              ))}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected: manualActionNewStep }}
+                onPress={() => {
+                  setManualActionNewStep(true);
+                  setManualActionStepId('');
+                }}
+              >
+                <Text>{manualActionNewStep ? '✓ ' : ''}Créer une nouvelle étape</Text>
+              </Pressable>
+              {manualActionNewStep ? (
+                <>
+                  <TextInput
+                    accessibilityLabel="Nom de la nouvelle étape"
+                    onChangeText={setManualStepName}
+                    placeholder="Nom de l’étape"
+                    style={styles.input}
+                    value={manualStepName}
+                  />
+                  <TextInput
+                    accessibilityLabel="Description de la nouvelle étape (facultative)"
+                    multiline
+                    onChangeText={setManualStepDescription}
+                    placeholder="Description de l’étape (facultative)"
+                    style={[styles.input, styles.multiline]}
+                    value={manualStepDescription}
+                  />
+                </>
               ) : null}
               <Pressable
                 accessibilityRole="button"
-                disabled={nextActionSaving}
-                onPress={() => void confirmNextAction()}
+                disabled={manualActionSaving || nextActionSaving}
+                onPress={() => void saveManualAction()}
               >
-                <Text>{nextActionSaving ? 'Enregistrement…' : 'Confirmer la prochaine action'}</Text>
+                <Text>
+                  {manualActionSaving
+                    ? 'Enregistrement…'
+                    : manualActionNewStep
+                      ? 'Confirmer la nouvelle étape et créer l’action'
+                      : 'Créer l’action manuelle'}
+                </Text>
               </Pressable>
-            </View>
-          ) : (
-            <>
-              <TextInput
-                accessibilityLabel="Précision facultative pour la prochaine action"
-                maxLength={4_000}
-                onChangeText={setNextActionMessage}
-                placeholder="Précision facultative"
-                style={styles.input}
-                value={nextActionMessage}
-              />
               <Pressable
                 accessibilityRole="button"
-                disabled={nextActionSaving}
-                onPress={() => void requestNextAction()}
+                disabled={manualActionSaving}
+                onPress={cancelManualAction}
               >
-                <Text>{nextActionSaving ? 'Préparation…' : 'Proposer la prochaine action'}</Text>
+                <Text>Annuler</Text>
               </Pressable>
-            </>
+            </View>
           )}
         </View>
       ) : null}
