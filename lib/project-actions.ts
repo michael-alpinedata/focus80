@@ -1,0 +1,146 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type { NextActionProposal } from './project-actions-ai';
+
+export type ProjectAction = {
+  id: string;
+  project_id: string;
+  step_id: string;
+  title: string;
+  description: string;
+  completion_criteria: string;
+  estimated_duration_minutes: number | null;
+};
+
+type ProjectActionsClient = Pick<SupabaseClient, 'from'>;
+
+const actionFields =
+  'id, project_id, step_id, title, description, completion_criteria, estimated_duration_minutes';
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+    .test(value);
+}
+
+function parseProjectAction(value: unknown): ProjectAction | null {
+  if (
+    !isRecord(value) ||
+    typeof value.id !== 'string' ||
+    typeof value.project_id !== 'string' ||
+    typeof value.step_id !== 'string' ||
+    typeof value.title !== 'string' ||
+    typeof value.description !== 'string' ||
+    typeof value.completion_criteria !== 'string' ||
+    (value.estimated_duration_minutes !== null &&
+      (!Number.isSafeInteger(value.estimated_duration_minutes) ||
+        (value.estimated_duration_minutes as number) <= 0))
+  ) {
+    return null;
+  }
+  return {
+    id: value.id,
+    project_id: value.project_id,
+    step_id: value.step_id,
+    title: value.title,
+    description: value.description,
+    completion_criteria: value.completion_criteria,
+    estimated_duration_minutes: value.estimated_duration_minutes as number | null,
+  };
+}
+
+function validateProposal(proposal: NextActionProposal): boolean {
+  if (
+    !isRecord(proposal) ||
+    Object.keys(proposal).some(key => ![
+      'title',
+      'description',
+      'completion_criteria',
+      'estimated_duration_minutes',
+    ].includes(key)) ||
+    typeof proposal.title !== 'string' ||
+    !proposal.title.trim() ||
+    typeof proposal.description !== 'string' ||
+    typeof proposal.completion_criteria !== 'string' ||
+    !proposal.completion_criteria.trim() ||
+    (proposal.estimated_duration_minutes !== undefined &&
+      (!Number.isSafeInteger(proposal.estimated_duration_minutes) ||
+        proposal.estimated_duration_minutes <= 0))
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export async function loadActiveProjectAction(
+  client: ProjectActionsClient,
+  projectId: string,
+): Promise<ProjectAction | null> {
+  const { data, error } = await client
+    .from('project_actions')
+    .select(actionFields)
+    .eq('project_id', projectId)
+    .eq('status', 'Active')
+    .maybeSingle();
+  if (error) throw new Error('Impossible de charger l’action.');
+  if (data === null) return null;
+  const action = parseProjectAction(data);
+  if (!action || action.project_id !== projectId) {
+    throw new Error('Impossible de charger l’action.');
+  }
+  return action;
+}
+
+export async function confirmNextProjectAction(
+  client: ProjectActionsClient,
+  projectId: string,
+  stepId: string,
+  proposal: NextActionProposal,
+): Promise<ProjectAction> {
+  if (
+    !isUuid(projectId) ||
+    !isUuid(stepId) ||
+    !validateProposal(proposal)
+  ) {
+    throw new Error('La proposition de prochaine action est invalide.');
+  }
+
+  const existingAction = await loadActiveProjectAction(client, projectId);
+  if (existingAction) return existingAction;
+
+  const { data: currentStep, error: stepError } = await client
+    .from('project_steps')
+    .select('id')
+    .eq('id', stepId)
+    .eq('project_id', projectId)
+    .eq('status', 'En cours')
+    .maybeSingle();
+  if (stepError || !currentStep) {
+    throw new Error('L’étape en cours de ce projet est indisponible.');
+  }
+
+  const { data, error } = await client
+    .from('project_actions')
+    .insert({
+      project_id: projectId,
+      step_id: stepId,
+      title: proposal.title.trim(),
+      description: proposal.description,
+      completion_criteria: proposal.completion_criteria.trim(),
+      estimated_duration_minutes: proposal.estimated_duration_minutes ?? null,
+    })
+    .select(actionFields)
+    .single();
+  if (!error && data) {
+    const action = parseProjectAction(data);
+    if (action && action.project_id === projectId && action.step_id === stepId) {
+      return action;
+    }
+  }
+
+  const concurrentAction = await loadActiveProjectAction(client, projectId);
+  if (concurrentAction) return concurrentAction;
+  throw new Error('Impossible d’enregistrer la prochaine action.');
+}

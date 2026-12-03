@@ -25,6 +25,15 @@ import {
   type ProjectStep,
   type StepStatus,
 } from '../lib/project-steps';
+import {
+  requestNextActionProposal,
+  type NextActionProposal,
+} from '../lib/project-actions-ai';
+import {
+  confirmNextProjectAction,
+  loadActiveProjectAction,
+  type ProjectAction,
+} from '../lib/project-actions';
 
 interface Props {
   client: Pick<SupabaseClient, 'from' | 'rpc' | 'functions'>;
@@ -70,11 +79,23 @@ export default function ProjectRoadmap({
   const [reworkMessage, setReworkMessage] = useState('');
   const [aiSaving, setAiSaving] = useState(false);
   const [persistenceStarted, setPersistenceStarted] = useState(false);
+  const [activeAction, setActiveAction] = useState<ProjectAction | null>(null);
+  const [actionsLoaded, setActionsLoaded] = useState(false);
+  const [nextActionProposal, setNextActionProposal] =
+    useState<NextActionProposal | null>(null);
+  const [nextActionAssistantMessage, setNextActionAssistantMessage] = useState('');
+  const [nextActionMessage, setNextActionMessage] = useState('');
+  const [nextActionSaving, setNextActionSaving] = useState(false);
 
   const refresh = useCallback(async (): Promise<ProjectStep[] | null> => {
     try {
-      const nextSteps = await loadProjectSteps(client, projectId);
+      const [nextSteps, currentAction] = await Promise.all([
+        loadProjectSteps(client, projectId),
+        loadActiveProjectAction(client, projectId),
+      ]);
       setSteps(nextSteps);
+      setActiveAction(currentAction);
+      setActionsLoaded(true);
       try {
         setProgress(await loadProjectProgress(client, projectId));
       } catch (e) {
@@ -90,6 +111,11 @@ export default function ProjectRoadmap({
   }, [client, projectId]);
 
   useEffect(() => {
+    setActionsLoaded(false);
+    setActiveAction(null);
+    setNextActionProposal(null);
+    setNextActionAssistantMessage('');
+    setNextActionMessage('');
     void refresh();
   }, [refresh]);
 
@@ -232,6 +258,62 @@ export default function ProjectRoadmap({
     setError('');
   };
 
+  const currentSteps = steps.filter(step => step.status === 'En cours');
+  const currentStep = currentSteps.length === 1 ? currentSteps[0] : null;
+
+  const requestNextAction = async () => {
+    if (!currentStep || activeAction || nextActionProposal) return;
+    setNextActionSaving(true);
+    setError('');
+    try {
+      const result = await requestNextActionProposal(
+        client,
+        projectId,
+        currentStep.id,
+        nextActionMessage.trim() || undefined,
+      );
+      setNextActionAssistantMessage(result.assistant_message);
+      setNextActionProposal(result.proposal);
+    } catch (e) {
+      try {
+        const existingAction = await loadActiveProjectAction(client, projectId);
+        if (existingAction) {
+          setActiveAction(existingAction);
+          setNextActionProposal(null);
+          setNextActionAssistantMessage('');
+          return;
+        }
+      } catch {
+        // Keep the original request error when the active action cannot be reloaded.
+      }
+      setError(e instanceof Error ? e.message : 'Impossible de proposer la prochaine action.');
+    } finally {
+      setNextActionSaving(false);
+    }
+  };
+
+  const confirmNextAction = async () => {
+    if (!currentStep || !nextActionProposal || activeAction) return;
+    setNextActionSaving(true);
+    setError('');
+    try {
+      const savedAction = await confirmNextProjectAction(
+        client,
+        projectId,
+        currentStep.id,
+        nextActionProposal,
+      );
+      setActiveAction(savedAction);
+      setNextActionProposal(null);
+      setNextActionAssistantMessage('');
+      setNextActionMessage('');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Impossible d’enregistrer la prochaine action.');
+    } finally {
+      setNextActionSaving(false);
+    }
+  };
+
   return (
     <View style={styles.box}>
       <Text style={styles.heading}>Parcours du projet</Text>
@@ -284,6 +366,63 @@ export default function ProjectRoadmap({
           {statuses.map(value => <Pressable key={value} accessibilityRole="button" onPress={() => setStatus(value)}><Text>{status === value ? '✓ ' : ''}{value}</Text></Pressable>)}
           <Pressable accessibilityRole="button" onPress={() => void save()}><Text>Enregistrer l’étape</Text></Pressable>
           <Pressable accessibilityRole="button" onPress={() => setEditing(undefined)}><Text>Annuler</Text></Pressable>
+        </View>
+      ) : null}
+      {activeAction ? (
+        <View>
+          <Text style={styles.heading}>Action actuelle</Text>
+          {steps.find(step => step.id === activeAction.step_id) ? (
+            <Text>
+              Étape associée : {steps.find(step => step.id === activeAction.step_id)?.name}
+            </Text>
+          ) : null}
+          <Text style={styles.title}>{activeAction.title}</Text>
+          {activeAction.description ? <Text>{activeAction.description}</Text> : null}
+          <Text>{activeAction.completion_criteria}</Text>
+          {activeAction.estimated_duration_minutes !== null ? (
+            <Text>Durée estimée : {activeAction.estimated_duration_minutes} min</Text>
+          ) : null}
+        </View>
+      ) : null}
+      {!activeAction && actionsLoaded && currentStep ? (
+        <View>
+          <Text style={styles.heading}>Prochaine action pour {currentStep.name}</Text>
+          {nextActionAssistantMessage ? <Text>{nextActionAssistantMessage}</Text> : null}
+          {nextActionProposal ? (
+            <View style={styles.step}>
+              <Text style={styles.title}>{nextActionProposal.title}</Text>
+              {nextActionProposal.description ? <Text>{nextActionProposal.description}</Text> : null}
+              <Text>{nextActionProposal.completion_criteria}</Text>
+              {nextActionProposal.estimated_duration_minutes !== undefined ? (
+                <Text>Durée estimée : {nextActionProposal.estimated_duration_minutes} min</Text>
+              ) : null}
+              <Pressable
+                accessibilityRole="button"
+                disabled={nextActionSaving}
+                onPress={() => void confirmNextAction()}
+              >
+                <Text>{nextActionSaving ? 'Enregistrement…' : 'Confirmer la prochaine action'}</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <>
+              <TextInput
+                accessibilityLabel="Précision facultative pour la prochaine action"
+                maxLength={4_000}
+                onChangeText={setNextActionMessage}
+                placeholder="Précision facultative"
+                style={styles.input}
+                value={nextActionMessage}
+              />
+              <Pressable
+                accessibilityRole="button"
+                disabled={nextActionSaving}
+                onPress={() => void requestNextAction()}
+              >
+                <Text>{nextActionSaving ? 'Préparation…' : 'Proposer la prochaine action'}</Text>
+              </Pressable>
+            </>
+          )}
         </View>
       ) : null}
       {aiMode && proposal === null ? (
