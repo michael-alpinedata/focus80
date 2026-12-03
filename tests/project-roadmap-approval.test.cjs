@@ -36,10 +36,11 @@ const reworkedProposal = stepProposal([
   { name: 'Partager', description: 'Recueillir un retour.', milestone_date: '2027-03-01' },
 ]);
 
-function createClient() {
+function createClient({ failInsertNumber } = {}) {
   const rows = [];
   const insertCalls = [];
   let nextId = 1;
+  let failedInsert = false;
   const client = {
     from(table) {
       let pendingInsert;
@@ -59,6 +60,14 @@ function createClient() {
           return query;
         },
         async single() {
+          if (
+            !failedInsert &&
+            failInsertNumber !== undefined &&
+            insertCalls.length === failInsertNumber
+          ) {
+            failedInsert = true;
+            return { data: null, error: { message: 'simulated insert failure' } };
+          }
           const row = {
             ...pendingInsert,
             id: `step-${nextId++}`,
@@ -88,13 +97,13 @@ function createClient() {
   return { client, insertCalls, rows };
 }
 
-function createRenderer(proposals = []) {
+function createRenderer(proposals = [], databaseOptions = {}) {
   const state = [];
   let stateIndex = 0;
   const effects = [];
   let effectRegistered = false;
   const requestCalls = [];
-  const db = createClient();
+  const db = createClient(databaseOptions);
   const native = Object.fromEntries([
     'ActivityIndicator',
     'Pressable',
@@ -308,4 +317,70 @@ test('declining a proposal does not write steps and empty manual roadmap remains
   assert.equal(renderer.db.insertCalls.length, 1);
   assert.equal(renderer.db.insertCalls[0].name, 'Étape manuelle');
   assert.equal(Object.hasOwn(renderer.db.insertCalls[0], 'weight'), false);
+});
+
+test('partial approval retries the saved prefix once and keeps review locked until complete', async () => {
+  const renderer = createRenderer([firstProposal], { failInsertNumber: 2 });
+  await mount(renderer);
+  let tree = renderer.render();
+  button(tree, 'Proposer un parcours initial avec l’IA').props.onPress();
+  tree = renderer.render();
+  await button(tree, 'Demander une proposition').props.onPress();
+  await settle();
+  tree = renderer.render();
+
+  input(tree, 'Consignes de retravail du parcours').props.onChangeText('Change the roadmap.');
+  tree = renderer.render();
+  await button(tree, 'Approuver et enregistrer tout le parcours').props.onPress();
+  await settle();
+  tree = renderer.render();
+
+  assert.ok(text(tree).includes('Vérifiez la proposition avant de l’enregistrer'));
+  assert.ok(text(tree).includes('Impossible d’enregistrer le parcours.'));
+  assert.equal(renderer.db.rows.length, 1);
+  assert.equal(renderer.db.rows[0].name, 'Préparer');
+  assert.equal(renderer.db.rows[0].weight, 1);
+  assert.ok(button(tree, 'Reprendre l’enregistrement du parcours'), text(tree));
+  assert.equal(button(tree, 'Reprendre l’enregistrement du parcours').props.disabled, false);
+  assert.equal(button(tree, 'Retravailler toute la proposition').props.disabled, true);
+  assert.equal(button(tree, 'Refuser la proposition').props.disabled, true);
+  assert.equal(input(tree, 'Nom de l’étape proposée 1').props.editable, false);
+  assert.equal(renderer.requestCalls.length, 1);
+
+  await button(tree, 'Reprendre l’enregistrement du parcours').props.onPress();
+  await settle();
+  tree = renderer.render();
+
+  assert.equal(renderer.db.rows.length, 2);
+  assert.deepEqual(renderer.db.rows.map(step => ({
+    name: step.name,
+    description: step.description,
+    milestone_date: step.milestone_date,
+    position: step.position,
+    status: step.status,
+    weight: step.weight,
+  })), [
+    {
+      name: 'Préparer',
+      description: 'Définir un premier objectif.',
+      milestone_date: null,
+      position: 0,
+      status: 'En cours',
+      weight: 1,
+    },
+    {
+      name: 'Réaliser',
+      description: '',
+      milestone_date: '2027-01-31',
+      position: 1,
+      status: 'À venir',
+      weight: 1,
+    },
+  ]);
+  assert.equal(renderer.db.insertCalls.length, 3);
+  assert.equal(text(tree).includes('Vérifiez la proposition avant de l’enregistrer'), false);
+  assert.equal(button(tree, 'Proposer un parcours initial avec l’IA'), undefined);
+  assert.ok(text(tree).includes('Préparer — En cours'));
+  assert.ok(text(tree).includes('Réaliser — À venir'));
+  assert.equal(renderer.requestCalls.length, 1);
 });

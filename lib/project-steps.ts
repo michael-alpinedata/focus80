@@ -16,6 +16,13 @@ export type ProjectStepInput = Pick<ProjectStep, 'project_id' | 'name' | 'descri
 type Client = Pick<SupabaseClient, 'from' | 'rpc'>;
 const fields = 'id, project_id, name, description, milestone_date, status, position';
 
+export class ConfirmedStepsSaveError extends Error {
+  constructor(message: string, readonly persistenceStarted: boolean) {
+    super(message);
+    this.name = 'ConfirmedStepsSaveError';
+  }
+}
+
 function isValidDate(value: string): boolean {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (!match) return false;
@@ -68,10 +75,52 @@ export async function saveConfirmedProjectSteps(
     const invalid = validateStep(step);
     if (invalid) throw new Error(invalid);
   }
-  for (const step of confirmedSteps) {
-    await saveProjectStep(client, step);
+
+  let existingSteps: ProjectStep[];
+  try {
+    existingSteps = await loadProjectSteps(client, projectId);
+  } catch {
+    throw new ConfirmedStepsSaveError('Impossible de charger le parcours.', false);
   }
-  return loadProjectSteps(client, projectId);
+  const persistedPrefix = Math.min(existingSteps.length, confirmedSteps.length);
+  for (let index = 0; index < persistedPrefix; index += 1) {
+    const saved = existingSteps[index];
+    const approved = confirmedSteps[index];
+    if (
+      saved.position !== index ||
+      saved.name !== approved.name.trim() ||
+      saved.description !== approved.description.trim() ||
+      saved.milestone_date !== (approved.milestone_date?.trim() || null) ||
+      saved.status !== approved.status
+    ) {
+      throw new ConfirmedStepsSaveError(
+        'Le parcours enregistré ne correspond pas à cette proposition.',
+        true,
+      );
+    }
+  }
+  if (persistedPrefix === confirmedSteps.length) return existingSteps;
+
+  let persistenceStarted = existingSteps.length > 0;
+  for (const step of confirmedSteps.slice(persistedPrefix)) {
+    persistenceStarted = true;
+    try {
+      await saveProjectStep(client, step);
+    } catch {
+      throw new ConfirmedStepsSaveError(
+        'Impossible d’enregistrer le parcours.',
+        persistenceStarted,
+      );
+    }
+  }
+  try {
+    return await loadProjectSteps(client, projectId);
+  } catch {
+    throw new ConfirmedStepsSaveError(
+      'Impossible de charger le parcours.',
+      true,
+    );
+  }
 }
 
 export async function reorderProjectSteps(client: Client, projectId: string, ids: string[]): Promise<void> {

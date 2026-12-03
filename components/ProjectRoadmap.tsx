@@ -16,6 +16,7 @@ import {
 } from '../lib/project-roadmap-ai';
 import {
   completeProjectStep,
+  ConfirmedStepsSaveError,
   loadProjectProgress,
   loadProjectSteps,
   reorderProjectSteps,
@@ -68,6 +69,7 @@ export default function ProjectRoadmap({
   const [proposal, setProposal] = useState<RoadmapProposalStep[] | null>(null);
   const [reworkMessage, setReworkMessage] = useState('');
   const [aiSaving, setAiSaving] = useState(false);
+  const [persistenceStarted, setPersistenceStarted] = useState(false);
 
   const refresh = useCallback(async (): Promise<ProjectStep[] | null> => {
     try {
@@ -142,6 +144,7 @@ export default function ProjectRoadmap({
     setAiHistory([]);
     setAssistantMessage('');
     setProposal(null);
+    setPersistenceStarted(false);
     setAiMessage(initialProposalMessage(projectTitle, projectDescription));
     setAiMode(true);
     setError('');
@@ -200,20 +203,21 @@ export default function ProjectRoadmap({
     setAiSaving(true);
     setError('');
     try {
-      await saveConfirmedProjectSteps(client, projectId, proposal);
+      const savedSteps = await saveConfirmedProjectSteps(client, projectId, proposal);
+      setSteps(savedSteps);
       await refresh();
       setProposal(null);
       setAiMode(false);
       setAiHistory([]);
       setAssistantMessage('');
+      setPersistenceStarted(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Impossible d’enregistrer le parcours.');
-      const savedSteps = await refresh();
-      if (savedSteps?.length) {
-        setProposal(null);
-        setAiMode(false);
-        setAiHistory([]);
+      if (e instanceof ConfirmedStepsSaveError && e.persistenceStarted) {
+        setPersistenceStarted(true);
       }
+      const savedSteps = await refresh();
+      if (savedSteps?.length) setPersistenceStarted(true);
     } finally {
       setAiSaving(false);
     }
@@ -224,6 +228,7 @@ export default function ProjectRoadmap({
     setAiHistory([]);
     setAssistantMessage('');
     setProposal(null);
+    setPersistenceStarted(false);
     setError('');
   };
 
@@ -314,6 +319,7 @@ export default function ProjectRoadmap({
               <Text style={styles.title}>Étape {index + 1}</Text>
               <TextInput
                 accessibilityLabel={`Nom de l’étape proposée ${index + 1}`}
+                editable={!persistenceStarted && !aiSaving}
                 onChangeText={value => updateProposalStep(index, 'name', value)}
                 placeholder="Nom de l’étape"
                 style={styles.input}
@@ -321,6 +327,7 @@ export default function ProjectRoadmap({
               />
               <TextInput
                 accessibilityLabel={`Description de l’étape proposée ${index + 1}`}
+                editable={!persistenceStarted && !aiSaving}
                 multiline
                 onChangeText={value => updateProposalStep(index, 'description', value)}
                 placeholder="Description (facultative)"
@@ -329,6 +336,7 @@ export default function ProjectRoadmap({
               />
               <TextInput
                 accessibilityLabel={`Jalon de l’étape proposée ${index + 1}`}
+                editable={!persistenceStarted && !aiSaving}
                 onChangeText={value => updateProposalStep(index, 'milestone_date', value)}
                 placeholder="Jalon (AAAA-MM-JJ, facultatif)"
                 style={styles.input}
@@ -339,10 +347,21 @@ export default function ProjectRoadmap({
           <Pressable
             accessibilityRole="button"
             disabled={aiSaving || !proposal.length}
-            onPress={() => void approveProposal()}
+            onPress={approveProposal}
           >
-            <Text>{aiSaving ? 'Enregistrement…' : 'Approuver et enregistrer tout le parcours'}</Text>
+            <Text>
+              {aiSaving
+                ? 'Enregistrement…'
+                : persistenceStarted
+                  ? 'Reprendre l’enregistrement du parcours'
+                  : 'Approuver et enregistrer tout le parcours'}
+            </Text>
           </Pressable>
+          {persistenceStarted ? (
+            <Text>
+              Des étapes approuvées sont déjà enregistrées. Réessayez pour terminer le parcours.
+            </Text>
+          ) : null}
           <TextInput
             accessibilityLabel="Consignes de retravail du parcours"
             multiline
@@ -350,11 +369,12 @@ export default function ProjectRoadmap({
             onChangeText={setReworkMessage}
             placeholder="Que souhaitez-vous modifier dans le parcours ?"
             style={[styles.input, styles.multiline]}
+            editable={!persistenceStarted && !aiSaving}
             value={reworkMessage}
           />
           <Pressable
             accessibilityRole="button"
-            disabled={aiSaving || !reworkMessage.trim()}
+            disabled={aiSaving || persistenceStarted || !reworkMessage.trim()}
             onPress={() => void requestProposal(reworkMessage, [
               ...aiHistory,
               proposalHistory(proposal),
@@ -362,7 +382,11 @@ export default function ProjectRoadmap({
           >
             <Text>{aiSaving ? 'Retravail…' : 'Retravailler toute la proposition'}</Text>
           </Pressable>
-          <Pressable accessibilityRole="button" onPress={abandonProposal}>
+          <Pressable
+            accessibilityRole="button"
+            disabled={aiSaving || persistenceStarted}
+            onPress={abandonProposal}
+          >
             <Text>Refuser la proposition</Text>
           </Pressable>
         </View>
