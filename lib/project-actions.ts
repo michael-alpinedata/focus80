@@ -12,6 +12,11 @@ export type ProjectAction = {
 };
 
 type ProjectActionsClient = Pick<SupabaseClient, 'from'>;
+export type ManualProjectActionInput = {
+  title: string;
+  description?: string;
+  completion_criteria: string;
+};
 
 const actionFields =
   'id, project_id, step_id, title, description, completion_criteria, estimated_duration_minutes';
@@ -74,6 +79,56 @@ function validateProposal(proposal: NextActionProposal): boolean {
   return true;
 }
 
+function validateManualAction(input: ManualProjectActionInput): boolean {
+  return (
+    isRecord(input) &&
+    typeof input.title === 'string' &&
+    !!input.title.trim() &&
+    (input.description === undefined || typeof input.description === 'string') &&
+    typeof input.completion_criteria === 'string' &&
+    !!input.completion_criteria.trim()
+  );
+}
+
+async function insertActiveProjectAction(
+  client: ProjectActionsClient,
+  projectId: string,
+  stepId: string,
+  action: {
+    title: string;
+    description: string;
+    completion_criteria: string;
+    estimated_duration_minutes: number | null;
+  },
+): Promise<ProjectAction> {
+  const { data, error } = await client
+    .from('project_actions')
+    .insert({
+      project_id: projectId,
+      step_id: stepId,
+      title: action.title,
+      description: action.description,
+      completion_criteria: action.completion_criteria,
+      estimated_duration_minutes: action.estimated_duration_minutes,
+    })
+    .select(actionFields)
+    .single();
+  if (!error && data) {
+    const savedAction = parseProjectAction(data);
+    if (
+      savedAction &&
+      savedAction.project_id === projectId &&
+      savedAction.step_id === stepId
+    ) {
+      return savedAction;
+    }
+  }
+
+  const concurrentAction = await loadActiveProjectAction(client, projectId);
+  if (concurrentAction) return concurrentAction;
+  throw new Error('Impossible d’enregistrer l’action.');
+}
+
 export async function loadActiveProjectAction(
   client: ProjectActionsClient,
   projectId: string,
@@ -121,26 +176,49 @@ export async function confirmNextProjectAction(
     throw new Error('L’étape en cours de ce projet est indisponible.');
   }
 
-  const { data, error } = await client
-    .from('project_actions')
-    .insert({
-      project_id: projectId,
-      step_id: stepId,
-      title: proposal.title.trim(),
-      description: proposal.description,
-      completion_criteria: proposal.completion_criteria.trim(),
-      estimated_duration_minutes: proposal.estimated_duration_minutes ?? null,
-    })
-    .select(actionFields)
-    .single();
-  if (!error && data) {
-    const action = parseProjectAction(data);
-    if (action && action.project_id === projectId && action.step_id === stepId) {
-      return action;
-    }
+  return insertActiveProjectAction(client, projectId, stepId, {
+    title: proposal.title.trim(),
+    description: proposal.description,
+    completion_criteria: proposal.completion_criteria.trim(),
+    estimated_duration_minutes: proposal.estimated_duration_minutes ?? null,
+  });
+}
+
+export async function createManualProjectAction(
+  client: ProjectActionsClient,
+  projectId: string,
+  stepId: string,
+  input: ManualProjectActionInput,
+): Promise<ProjectAction> {
+  if (
+    !isUuid(projectId) ||
+    !isUuid(stepId) ||
+    !validateManualAction(input)
+  ) {
+    throw new Error('L’action manuelle est invalide.');
   }
 
-  const concurrentAction = await loadActiveProjectAction(client, projectId);
-  if (concurrentAction) return concurrentAction;
-  throw new Error('Impossible d’enregistrer la prochaine action.');
+  const existingAction = await loadActiveProjectAction(client, projectId);
+  if (existingAction) return existingAction;
+
+  const { data: selectedStep, error: stepError } = await client
+    .from('project_steps')
+    .select('id, status')
+    .eq('id', stepId)
+    .eq('project_id', projectId)
+    .maybeSingle();
+  if (
+    stepError ||
+    !selectedStep ||
+    (selectedStep.status !== 'En cours' && selectedStep.status !== 'À venir')
+  ) {
+    throw new Error('Choisissez une étape en cours ou à venir de ce projet.');
+  }
+
+  return insertActiveProjectAction(client, projectId, stepId, {
+    title: input.title.trim(),
+    description: input.description?.trim() ?? '',
+    completion_criteria: input.completion_criteria.trim(),
+    estimated_duration_minutes: null,
+  });
 }
