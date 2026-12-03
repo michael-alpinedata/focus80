@@ -23,6 +23,7 @@ function loadTypeScript(file, dependencies = {}) {
 }
 
 const projectSteps = loadTypeScript('lib/project-steps.ts');
+const projectActions = loadTypeScript('lib/project-actions.ts');
 const stepProposal = steps => ({
   assistant_message: 'Vérifiez ces étapes proposées.',
   proposal: { steps },
@@ -36,18 +37,22 @@ const reworkedProposal = stepProposal([
   { name: 'Partager', description: 'Recueillir un retour.', milestone_date: '2027-03-01' },
 ]);
 
-function createClient({ failInsertNumber } = {}) {
-  const rows = [];
+function createClient({ failInsertNumber, initialSteps = [], activeAction = null } = {}) {
+  const rows = initialSteps.slice();
   const insertCalls = [];
+  const actionInsertCalls = [];
+  const actions = activeAction ? [activeAction] : [];
   let nextId = 1;
   let failedInsert = false;
   const client = {
     from(table) {
       let pendingInsert;
+      const filters = {};
       const query = {
         insert(value) {
           pendingInsert = value;
-          insertCalls.push(value);
+          if (table === 'project_steps') insertCalls.push(value);
+          else actionInsertCalls.push(value);
           return query;
         },
         update() {
@@ -56,10 +61,22 @@ function createClient({ failInsertNumber } = {}) {
         select() {
           return query;
         },
-        eq() {
+        eq(field, value) {
+          filters[field] = value;
           return query;
         },
         async single() {
+          if (table === 'project_actions') {
+            const row = {
+              id: `action-${nextId++}`,
+              ...pendingInsert,
+              status: 'Active',
+              weight: 1,
+              completed_at: null,
+            };
+            actions.push(row);
+            return { data: row, error: null };
+          }
           if (
             !failedInsert &&
             failInsertNumber !== undefined &&
@@ -76,17 +93,39 @@ function createClient({ failInsertNumber } = {}) {
           rows.push(row);
           return { data: row, error: null };
         },
+        async maybeSingle() {
+          if (table === 'project_actions') {
+            return {
+              data: actions.find(action =>
+                action.project_id === filters.project_id &&
+                action.status === filters.status,
+              ) ?? null,
+              error: null,
+            };
+          }
+          if (table === 'project_steps') {
+            return {
+              data: rows.find(row =>
+                row.id === filters.id &&
+                row.project_id === filters.project_id &&
+                row.status === filters.status,
+              ) ?? null,
+              error: null,
+            };
+          }
+          return { data: null, error: null };
+        },
         async order() {
           return {
             data: rows
-              .filter(row => row.project_id === 'project-1')
+              .filter(row => row.project_id === filters.project_id)
               .slice()
               .sort((left, right) => left.position - right.position),
             error: null,
           };
         },
       };
-      assert.equal(table, 'project_steps');
+      assert.ok(['project_steps', 'project_actions'].includes(table));
       return query;
     },
     async rpc(name) {
@@ -94,7 +133,7 @@ function createClient({ failInsertNumber } = {}) {
       return { data: null, error: null };
     },
   };
-  return { client, insertCalls, rows };
+  return { actions, actionInsertCalls, client, insertCalls, rows };
 }
 
 function createRenderer(proposals = [], databaseOptions = {}) {
@@ -103,6 +142,8 @@ function createRenderer(proposals = [], databaseOptions = {}) {
   const effects = [];
   let effectRegistered = false;
   const requestCalls = [];
+  const nextActionCalls = [];
+  const nextActionProposals = (databaseOptions.nextActionProposals ?? []).slice();
   const db = createClient(databaseOptions);
   const native = Object.fromEntries([
     'ActivityIndicator',
@@ -144,6 +185,15 @@ function createRenderer(proposals = [], databaseOptions = {}) {
         return next;
       },
     },
+    '../lib/project-actions-ai': {
+      requestNextActionProposal: async (...args) => {
+        nextActionCalls.push(args);
+        const next = nextActionProposals.shift();
+        if (!next) throw new Error('No test next-action proposal configured.');
+        return next;
+      },
+    },
+    '../lib/project-actions': projectActions,
     '../lib/project-steps': projectSteps,
     'react/jsx-runtime': {
       jsx: (type, props, key) => ({ type, props: { ...props, key } }),
@@ -154,12 +204,12 @@ function createRenderer(proposals = [], databaseOptions = {}) {
     stateIndex = 0;
     return component.default({
       client: db.client,
-      projectId: 'project-1',
+      projectId: databaseOptions.projectId ?? 'project-1',
       projectTitle: 'Créer un portfolio',
       projectDescription: 'Mettre en ligne une première sélection de travaux.',
     });
   };
-  return { db, effects, render, requestCalls };
+  return { db, effects, nextActionCalls, render, requestCalls };
 }
 
 function nodes(tree) {
@@ -383,4 +433,102 @@ test('partial approval retries the saved prefix once and keeps review locked unt
   assert.ok(text(tree).includes('Préparer — En cours'));
   assert.ok(text(tree).includes('Réaliser — À venir'));
   assert.equal(renderer.requestCalls.length, 1);
+});
+
+test('next-action proposal is tied to the sole current step and persists only after confirmation', async () => {
+  const projectId = '123e4567-e89b-12d3-a456-426614174000';
+  const stepId = '123e4567-e89b-12d3-a456-426614174001';
+  const renderer = createRenderer([], {
+    projectId,
+    initialSteps: [{
+      id: stepId,
+      project_id: projectId,
+      name: 'Préparer',
+      description: 'Rassembler quelques réalisations.',
+      milestone_date: null,
+      status: 'En cours',
+      position: 0,
+    }],
+    nextActionProposals: [{
+      assistant_message: 'Commencez par une première version simple.',
+      proposal: {
+        title: 'Rédiger le plan initial',
+        description: '',
+        completion_criteria: 'Un plan court permet de commencer.',
+        estimated_duration_minutes: 20,
+      },
+    }],
+  });
+  await mount(renderer);
+  let tree = renderer.render();
+  assert.ok(button(tree, 'Proposer la prochaine action'));
+  await button(tree, 'Proposer la prochaine action').props.onPress();
+  await settle();
+  tree = renderer.render();
+
+  assert.equal(renderer.nextActionCalls.length, 1);
+  assert.equal(renderer.nextActionCalls[0][1], projectId);
+  assert.equal(renderer.nextActionCalls[0][2], stepId);
+  assert.equal(renderer.db.actionInsertCalls.length, 0);
+  assert.ok(text(tree).includes('Rédiger le plan initial'));
+  assert.ok(button(tree, 'Confirmer la prochaine action'));
+
+  await button(tree, 'Confirmer la prochaine action').props.onPress();
+  await settle();
+  tree = renderer.render();
+  assert.equal(renderer.db.actionInsertCalls.length, 1);
+  assert.deepEqual(renderer.db.actionInsertCalls[0], {
+    project_id: projectId,
+    step_id: stepId,
+    title: 'Rédiger le plan initial',
+    description: '',
+    completion_criteria: 'Un plan court permet de commencer.',
+    estimated_duration_minutes: 20,
+  });
+  assert.equal(renderer.db.actions[0].weight, 1);
+  assert.equal(renderer.db.actions[0].status, 'Active');
+  assert.equal(renderer.db.actions[0].completed_at, null);
+  assert.ok(text(tree).includes('Action actuelle'));
+  assert.equal(button(tree, 'Proposer la prochaine action'), undefined);
+  const renderedText = nodes(tree).filter(node => node.type === 'Text').map(text).join(' ');
+  assert.doesNotMatch(renderedText, /weight|status|position|action-\d/i);
+});
+
+test('an existing active action is displayed without requesting or inserting another', async () => {
+  const projectId = '123e4567-e89b-12d3-a456-426614174000';
+  const stepId = '123e4567-e89b-12d3-a456-426614174001';
+  const renderer = createRenderer([], {
+    projectId,
+    activeAction: {
+      id: 'existing-action',
+      project_id: projectId,
+      step_id: stepId,
+      title: 'Action existante',
+      description: 'Description existante.',
+      completion_criteria: 'Un résultat suffisant est visible.',
+      estimated_duration_minutes: null,
+      status: 'Active',
+      weight: 5,
+      completed_at: null,
+    },
+  });
+  await mount(renderer);
+  const tree = renderer.render();
+  assert.ok(text(tree).includes('Action existante'));
+  assert.equal(button(tree, 'Proposer la prochaine action'), undefined);
+  assert.equal(renderer.nextActionCalls.length, 0);
+  assert.equal(renderer.db.actionInsertCalls.length, 0);
+});
+
+test('next-action request is unavailable when there is no unique En cours step', async () => {
+  const renderer = createRenderer([], {
+    initialSteps: [
+      { id: 'step-1', project_id: 'project-1', name: 'Terminé', description: '', status: 'Terminée', position: 0 },
+      { id: 'step-2', project_id: 'project-1', name: 'À venir', description: '', status: 'À venir', position: 1 },
+    ],
+  });
+  await mount(renderer);
+  const tree = renderer.render();
+  assert.equal(button(tree, 'Proposer la prochaine action'), undefined);
+  assert.equal(renderer.nextActionCalls.length, 0);
 });

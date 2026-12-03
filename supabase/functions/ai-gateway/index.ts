@@ -1,6 +1,7 @@
 /// <reference lib="deno.ns" />
 
 import { createAiGateway } from "./logic.ts";
+import { createNextActionContextLoader } from "./next-action-context.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL");
 const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY");
@@ -24,6 +25,11 @@ const handler = createAiGateway({
     }
     return typeof user.id === "string" ? { id: user.id } : null;
   },
+  loadNextActionContext: createNextActionContextLoader({
+    supabaseUrl: supabaseUrl ?? "",
+    anonKey: supabaseAnonKey ?? "",
+    fetch,
+  }),
   getApiKey: () => Deno.env.get("GROQ_API_KEY"),
   fetch,
   now: () => Date.now(),
