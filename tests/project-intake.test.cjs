@@ -28,7 +28,7 @@ const proposal = {
   deadline: null,
 };
 
-test('project intake uses only the fixed gateway operation and sends prior chat history', async () => {
+test('project intake uses its fixed gateway route and sends prior chat history', async () => {
   const calls = [];
   const response = {
     operation: 'project_intake',
@@ -50,10 +50,9 @@ test('project intake uses only the fixed gateway operation and sends prior chat 
 
   assert.deepEqual(result, response.result);
   assert.deepEqual(calls, [[
-    'ai-gateway',
+    'ai-gateway/project-intake',
     {
       body: {
-        operation: 'project_intake',
         input: {
           message: 'Je préfère prendre des photos dehors.',
           history,
@@ -61,8 +60,10 @@ test('project intake uses only the fixed gateway operation and sends prior chat 
       },
     },
   ]]);
-  assert.equal(JSON.stringify(calls).includes('model'), false);
-  assert.equal(JSON.stringify(calls).includes('system_prompt'), false);
+  assert.equal(Object.hasOwn(calls[0][1].body, 'operation'), false);
+  for (const field of ['prompt', 'model', 'provider', 'budget']) {
+    assert.equal(Object.hasOwn(calls[0][1].body, field), false);
+  }
 });
 
 test('project intake accepts only the confirmed importance scale and keeps missing values neutral', async () => {

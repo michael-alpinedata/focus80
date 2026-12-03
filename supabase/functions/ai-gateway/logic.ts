@@ -8,9 +8,11 @@ export type ProjectIntakeInput = {
   history?: IntakeMessage[];
 };
 
-export type AiGatewayRequest = {
-  operation: "project_intake";
-  input: ProjectIntakeInput;
+type AiOperation = "project_intake" | "roadmap_proposal";
+
+const ROUTES: Record<string, AiOperation> = {
+  "/functions/v1/ai-gateway/project-intake": "project_intake",
+  "/functions/v1/ai-gateway/roadmap-proposal": "roadmap_proposal",
 };
 
 export type ProjectProposal = {
@@ -101,10 +103,11 @@ function hasOnlyKeys(value: Record<string, unknown>, keys: string[]): boolean {
 }
 
 function validateInput(value: unknown): ProjectIntakeInput | null {
-  if (!isRecord(value) || !hasOnlyKeys(value, ["operation", "input"])) {
-    return null;
-  }
-  if (value.operation !== "project_intake" || !isRecord(value.input)) {
+  if (
+    !isRecord(value) ||
+    !hasOnlyKeys(value, ["input"]) ||
+    !isRecord(value.input)
+  ) {
     return null;
   }
   if (!hasOnlyKeys(value.input, ["message", "history"])) return null;
@@ -334,6 +337,14 @@ export function createAiGateway(
   let queue = Promise.resolve();
 
   const handle = async (request: Request): Promise<Response> => {
+    const operation = ROUTES[new URL(request.url).pathname];
+    if (!operation) {
+      return errorResponse(
+        404,
+        "route_not_found",
+        "This AI route is not supported.",
+      );
+    }
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: corsHeaders });
     }
@@ -361,6 +372,15 @@ export function createAiGateway(
     }
     if (!user || typeof user.id !== "string" || user.id.length === 0) {
       return jsonError(401, "unauthorized", "Authentication is required.");
+    }
+
+    if (operation === "roadmap_proposal") {
+      return errorResponse(
+        501,
+        "operation_not_implemented",
+        "This AI operation is not available yet.",
+        { operation },
+      );
     }
 
     const contentType = request.headers.get("content-type")
@@ -403,7 +423,7 @@ export function createAiGateway(
         "The AI service is temporarily unavailable.",
       );
     }
-    const cacheKey = `${user.id}\u0000project_intake\u0000${hash}`;
+    const cacheKey = `${user.id}\u0000${operation}\u0000${hash}`;
     const now = dependencies.now();
     for (const [key, entry] of cache) {
       if (now - entry.at > CACHE_TTL_MS) cache.delete(key);
