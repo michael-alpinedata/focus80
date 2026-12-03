@@ -14,7 +14,11 @@ new Function('require', 'module', 'exports', outputText)(
   loaded,
   loaded.exports,
 );
-const { confirmNextProjectAction, loadActiveProjectAction } = loaded.exports;
+const {
+  confirmNextProjectAction,
+  createManualProjectAction,
+  loadActiveProjectAction,
+} = loaded.exports;
 
 const projectId = '123e4567-e89b-12d3-a456-426614174000';
 const stepId = '123e4567-e89b-12d3-a456-426614174001';
@@ -25,9 +29,14 @@ const proposal = {
   estimated_duration_minutes: 20,
 };
 
-function createDatabase({ activeAction = null, steps = [] } = {}) {
+function createDatabase({
+  activeAction = null,
+  steps = [],
+  insertError = null,
+  concurrentAction = null,
+} = {}) {
   const calls = [];
-  const actions = activeAction ? [activeAction] : [];
+  const actions = [activeAction].filter(Boolean);
   let nextId = 1;
   const client = {
     from(table) {
@@ -63,7 +72,7 @@ function createDatabase({ activeAction = null, steps = [] } = {}) {
               data: steps.find(step =>
                 step.id === filters.id &&
                 step.project_id === filters.project_id &&
-                step.status === filters.status,
+                (!filters.status || step.status === filters.status),
               ) ?? null,
               error: null,
             };
@@ -71,6 +80,10 @@ function createDatabase({ activeAction = null, steps = [] } = {}) {
           throw new Error(`Unexpected table ${table}`);
         },
         async single() {
+          if (insertError) {
+            if (concurrentAction) actions.push(concurrentAction);
+            return { data: null, error: insertError };
+          }
           const row = {
             id: `action-${nextId++}`,
             ...pendingInsert,
@@ -214,4 +227,107 @@ test('active action lookup is scoped by project and hidden defaults remain schem
   assert.match(migration, /completed_at timestamptz/i);
   assert.match(migration, /project_actions_one_active_per_project_idx/i);
   assert.match(migration, /project_actions_step_project_fkey/i);
+  assert.match(migration, /completion_criteria text not null/i);
+});
+
+test('manual action persists only contract fields and attaches to a current or future same-project step', async () => {
+  for (const status of ['En cours', 'À venir']) {
+    const database = createDatabase({
+      steps: [{ id: stepId, project_id: projectId, status }],
+    });
+    const action = await createManualProjectAction(
+      database.client,
+      projectId,
+      stepId,
+      {
+        title: '  Action manuelle  ',
+        description: '',
+        completion_criteria: '  Résultat terminé.  ',
+        weight: 99,
+        status: 'Terminée',
+      },
+    );
+    const insert = database.calls.find(call => call[0] === 'insert');
+    assert.deepEqual(insert[2], {
+      project_id: projectId,
+      step_id: stepId,
+      title: 'Action manuelle',
+      description: '',
+      completion_criteria: 'Résultat terminé.',
+      estimated_duration_minutes: null,
+    });
+    assert.equal(database.actions[0].status, 'Active');
+    assert.equal(database.actions[0].weight, 1);
+    assert.equal(database.actions[0].completed_at, null);
+  }
+});
+
+test('manual action rejects invalid IDs, empty title or DoD, and missing, foreign, or completed steps before insert', async () => {
+  for (const invalid of [
+    { project: 'not-a-uuid', step: stepId, input: { title: 'Action', completion_criteria: 'Fini' } },
+    { project: projectId, step: 'not-a-uuid', input: { title: 'Action', completion_criteria: 'Fini' } },
+    { project: projectId, step: stepId, input: { title: '   ', completion_criteria: 'Fini' } },
+    { project: projectId, step: stepId, input: { title: 'Action', completion_criteria: '   ' } },
+  ]) {
+    const database = createDatabase({
+      steps: [{ id: stepId, project_id: projectId, status: 'En cours' }],
+    });
+    await assert.rejects(
+      createManualProjectAction(
+        database.client,
+        invalid.project,
+        invalid.step,
+        invalid.input,
+      ),
+      /invalide/i,
+    );
+    assert.equal(database.calls.length, 0);
+  }
+
+  for (const step of [
+    null,
+    { id: stepId, project_id: '123e4567-e89b-12d3-a456-426614174099', status: 'En cours' },
+    { id: stepId, project_id: projectId, status: 'Terminée' },
+  ]) {
+    const database = createDatabase({ steps: step ? [step] : [] });
+    await assert.rejects(
+      createManualProjectAction(database.client, projectId, stepId, {
+        title: 'Action',
+        completion_criteria: 'Fini',
+      }),
+      /étape en cours ou à venir/i,
+    );
+    assert.equal(database.calls.some(call => call[0] === 'insert'), false);
+  }
+});
+
+test('manual action reuses an existing or concurrently inserted active action without duplicating it', async () => {
+  const existingAction = {
+    id: 'existing-action',
+    project_id: projectId,
+    step_id: stepId,
+    title: 'Action déjà active',
+    description: 'Ne pas modifier',
+    completion_criteria: 'Déjà défini.',
+    estimated_duration_minutes: null,
+    status: 'Active',
+  };
+  const input = { title: 'Autre action', completion_criteria: 'Terminé' };
+  const existingDatabase = createDatabase({ activeAction: existingAction });
+  assert.equal(
+    (await createManualProjectAction(existingDatabase.client, projectId, stepId, input)).id,
+    existingAction.id,
+  );
+  assert.equal(existingDatabase.calls.some(call => call[0] === 'insert'), false);
+
+  const concurrentDatabase = createDatabase({
+    steps: [{ id: stepId, project_id: projectId, status: 'À venir' }],
+    insertError: { code: '23505' },
+    concurrentAction: existingAction,
+  });
+  assert.equal(
+    (await createManualProjectAction(concurrentDatabase.client, projectId, stepId, input)).id,
+    existingAction.id,
+  );
+  assert.equal(concurrentDatabase.calls.filter(call => call[0] === 'insert').length, 1);
 });
