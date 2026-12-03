@@ -18,6 +18,7 @@ const {
   confirmNextProjectAction,
   createManualProjectAction,
   loadActiveProjectAction,
+  refuseNextProjectAction,
 } = loaded.exports;
 
 const projectId = '123e4567-e89b-12d3-a456-426614174000';
@@ -86,10 +87,10 @@ function createDatabase({
           }
           const row = {
             id: `action-${nextId++}`,
-            ...pendingInsert,
             status: 'Active',
             weight: 1,
             completed_at: null,
+            ...pendingInsert,
           };
           actions.push(row);
           return { data: row, error: null };
@@ -194,6 +195,83 @@ test('action persistence rejects invalid or expanded proposals', async () => {
     );
     assert.equal(database.calls.length, 0);
   }
+});
+
+test('refusing a proposal stores its displayed fields with null or trimmed reason and schema defaults', async () => {
+  for (const [reason, expectedReason] of [
+    [undefined, null],
+    ['', null],
+    ['   ', null],
+    ['  Pas le bon moment.  ', 'Pas le bon moment.'],
+  ]) {
+    const database = createDatabase({
+      steps: [{ id: stepId, project_id: projectId, status: 'En cours' }],
+    });
+    const modifiedProposal = {
+      ...proposal,
+      title: 'Titre modifié',
+      description: 'Description modifiée',
+    };
+    const action = await refuseNextProjectAction(
+      database.client,
+      projectId,
+      stepId,
+      modifiedProposal,
+      reason,
+    );
+    const insert = database.calls.find(call => call[0] === 'insert');
+    assert.deepEqual(insert[2], {
+      project_id: projectId,
+      step_id: stepId,
+      title: 'Titre modifié',
+      description: 'Description modifiée',
+      completion_criteria: proposal.completion_criteria,
+      estimated_duration_minutes: 20,
+      status: 'Refusée',
+      rejection_reason: expectedReason,
+      completed_at: null,
+    });
+    assert.equal(action.title, 'Titre modifié');
+    assert.equal(database.actions[0].status, 'Refusée');
+    assert.equal(database.actions[0].weight, 1);
+    assert.equal(database.actions[0].completed_at, null);
+  }
+});
+
+test('repeated refusals preserve prior history and an existing active action is never modified', async () => {
+  const database = createDatabase({
+    steps: [{ id: stepId, project_id: projectId, status: 'En cours' }],
+  });
+  await refuseNextProjectAction(database.client, projectId, stepId, proposal);
+  await refuseNextProjectAction(database.client, projectId, stepId, {
+    ...proposal,
+    title: 'Proposition suivante',
+  }, 'Trop ambitieux');
+  assert.equal(database.actions.length, 2);
+  assert.deepEqual(database.actions.map(action => action.status), ['Refusée', 'Refusée']);
+  assert.equal(database.actions[0].title, proposal.title);
+  assert.equal(database.actions[1].rejection_reason, 'Trop ambitieux');
+
+  const activeAction = {
+    id: 'existing-action',
+    project_id: projectId,
+    step_id: stepId,
+    title: 'Action active inchangée',
+    description: 'Description',
+    completion_criteria: 'Critère',
+    estimated_duration_minutes: null,
+    status: 'Active',
+  };
+  const activeDatabase = createDatabase({
+    activeAction,
+    steps: [{ id: stepId, project_id: projectId, status: 'En cours' }],
+  });
+  await assert.rejects(
+    refuseNextProjectAction(activeDatabase.client, projectId, stepId, proposal),
+    /déjà active/i,
+  );
+  assert.equal(activeDatabase.calls.some(call => call[0] === 'insert'), false);
+  assert.equal(activeAction.title, 'Action active inchangée');
 });
 
 test('active action lookup is scoped by project and hidden defaults remain schema-owned', async () => {
