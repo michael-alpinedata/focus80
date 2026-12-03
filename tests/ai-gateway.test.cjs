@@ -15,6 +15,23 @@ const { outputText } = ts.transpileModule(source, {
 const loaded = { exports: {} };
 new Function('require', 'module', 'exports', outputText)(require, loaded, loaded.exports);
 const { createAiGateway } = loaded.exports;
+const contextSource = readFileSync(
+  path.resolve('supabase/functions/ai-gateway/next-action-context.ts'),
+  'utf8',
+);
+const { outputText: contextOutput } = ts.transpileModule(contextSource, {
+  compilerOptions: {
+    module: ts.ModuleKind.CommonJS,
+    target: ts.ScriptTarget.ES2020,
+  },
+});
+const loadedContext = { exports: {} };
+new Function('require', 'module', 'exports', contextOutput)(
+  require,
+  loadedContext,
+  loadedContext.exports,
+);
+const { createNextActionContextLoader } = loadedContext.exports;
 
 const validRequest = {
   input: {
@@ -38,15 +55,39 @@ const roadmapProviderResult = {
     ],
   },
 };
+const nextActionProviderResult = {
+  assistant_message: 'Commencez par préparer une première version simple.',
+  proposal: {
+    title: 'Rédiger le plan initial',
+    description: 'Notez les idées principales sans chercher à les finaliser.',
+    completion_criteria: 'Un plan court permet de commencer la prochaine étape.',
+    estimated_duration_minutes: 20,
+  },
+};
+const nextActionContext = {
+  status: 'ready',
+  context: {
+    project_title: 'Créer un portfolio',
+    project_description: 'Mettre en ligne une première sélection de travaux.',
+    step_name: 'Préparer une première version',
+    step_description: 'Rassembler quelques réalisations représentatives.',
+  },
+};
 
 function setup(overrides = {}) {
   const calls = [];
+  const contextCalls = [];
   const state = {
     now: 1_000,
     userId: 'user-1',
     authenticate: async () => ({ id: state.userId }),
     apiKey: 'configured-server-side',
     sleep: async () => {},
+    contextResult: nextActionContext,
+    loadNextActionContext: async (...args) => {
+      contextCalls.push(args);
+      return state.contextResult;
+    },
     provider: async (_url, options) => {
       calls.push({ url: _url, options });
       return Response.json({
@@ -57,6 +98,7 @@ function setup(overrides = {}) {
   };
   const handler = createAiGateway({
     authenticate: (token) => state.authenticate(token),
+    loadNextActionContext: (...args) => state.loadNextActionContext(...args),
     getApiKey: () => state.apiKey,
     fetch: (...args) => state.provider(...args),
     now: () => state.now,
@@ -80,7 +122,7 @@ function setup(overrides = {}) {
         body: JSON.stringify(body),
       }),
     );
-  return { calls, handler, send, state };
+  return { calls, contextCalls, handler, send, state };
 }
 
 test('valid intake returns its typed result and sends only operation data to Groq', async () => {
@@ -447,6 +489,273 @@ test('roadmap provider output rejects non-schema fields and invalid dates', asyn
   }
 });
 
+test('next-action route uses authenticated project and current-step context without sending ids', async () => {
+  const projectId = '123e4567-e89b-12d3-a456-426614174000';
+  const stepId = '123e4567-e89b-12d3-a456-426614174001';
+  const history = [
+    { role: 'assistant', content: 'Quel est le résultat visé ?' },
+    { role: 'user', content: 'Une première version du portfolio.' },
+  ];
+  const { calls, contextCalls, send } = setup({
+    provider: async (_url, options) => {
+      calls.push({ url: _url, options });
+      return Response.json({
+        choices: [{ message: { content: JSON.stringify(nextActionProviderResult) } }],
+      });
+    },
+  });
+  const response = await send(
+    { input: { project_id: projectId, step_id: stepId, history } },
+    {},
+    '/functions/v1/ai-gateway/next-action',
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    operation: 'next_action',
+    result: nextActionProviderResult,
+  });
+  assert.deepEqual(contextCalls, [['user-access-token', projectId, stepId]]);
+  assert.equal(calls.length, 1);
+  const providerBody = JSON.parse(calls[0].options.body);
+  assert.equal(providerBody.model, 'openai/gpt-oss-20b');
+  assert.equal(providerBody.max_completion_tokens, 650);
+  assert.deepEqual(providerBody.response_format, { type: 'json_object' });
+  assert.equal(providerBody.messages[1].content, history[0].content);
+  assert.equal(providerBody.messages[2].content, history[1].content);
+  const providerPrompt = providerBody.messages[3].content;
+  assert.match(providerPrompt, /Créer un portfolio/);
+  assert.match(providerPrompt, /Préparer une première version/);
+  assert.match(providerPrompt, /Rassembler quelques réalisations/);
+  for (const privateValue of [projectId, stepId, 'user-1']) {
+    assert.equal(JSON.stringify(providerBody).includes(privateValue), false);
+  }
+});
+
+test('next-action payload rejects missing, extra, malformed, or oversized fields before context/provider use', async () => {
+  const { calls, contextCalls, send, state } = setup();
+  const validInput = {
+    project_id: '123e4567-e89b-12d3-a456-426614174000',
+    step_id: '123e4567-e89b-12d3-a456-426614174001',
+  };
+  const invalidBodies = [
+    {},
+    { input: { step_id: validInput.step_id } },
+    { input: { ...validInput, step_id: 'not-a-uuid' } },
+    { input: { ...validInput, message: 'x'.repeat(4_001) } },
+    { input: { ...validInput, history: Array(9).fill({ role: 'user', content: 'x' }) } },
+    { input: { ...validInput, history: [{ role: 'user', content: 'x'.repeat(1_201) }] } },
+    { input: { ...validInput, history: Array(5).fill({ role: 'assistant', content: 'x'.repeat(1_001) }) } },
+    { input: { ...validInput, history: [{ role: 'system', content: 'x' }] } },
+    { input: { ...validInput, history: [{ role: 'user', content: 'x', extra: true }] } },
+    { input: { ...validInput, operation: 'next_action' } },
+    { input: { ...validInput, prompt: 'forbidden' } },
+    { input: { ...validInput, model: 'forbidden' } },
+    { input: { ...validInput, provider: 'forbidden' } },
+    { input: { ...validInput, budget: 10 } },
+    { input: { ...validInput, weight: 1 } },
+    { input: { ...validInput, status: 'Active' } },
+    { input: { ...validInput, position: 0 } },
+    { input: { ...validInput, user_id: 'forbidden' } },
+    { input: validInput, extra: true },
+    { input: validInput, operation: 'next_action' },
+  ];
+  for (const body of invalidBodies) {
+    const response = await send(
+      body,
+      {},
+      '/functions/v1/ai-gateway/next-action',
+    );
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).error.code, 'invalid_request');
+  }
+  assert.equal(contextCalls.length, 0);
+  assert.equal(calls.length, 0);
+
+  state.provider = async () => Response.json({
+    choices: [{ message: { content: JSON.stringify(nextActionProviderResult) } }],
+  });
+  const emptyMessage = await send(
+    { input: { ...validInput, message: '' } },
+    {},
+    '/functions/v1/ai-gateway/next-action',
+  );
+  assert.equal(emptyMessage.status, 200);
+  assert.equal(contextCalls.length, 1);
+});
+
+test('next-action invalid context and existing active action never call the provider', async () => {
+  const invalidContext = setup({ contextResult: { status: 'invalid_context' } });
+  const invalidResponse = await invalidContext.send(
+    { input: { project_id: '123e4567-e89b-12d3-a456-426614174000', step_id: '123e4567-e89b-12d3-a456-426614174001' } },
+    {},
+    '/functions/v1/ai-gateway/next-action',
+  );
+  assert.equal(invalidResponse.status, 404);
+  assert.equal(invalidContext.calls.length, 0);
+
+  const existingAction = setup({ contextResult: { status: 'active_action_exists' } });
+  const activeResponse = await existingAction.send(
+    { input: { project_id: '123e4567-e89b-12d3-a456-426614174000', step_id: '123e4567-e89b-12d3-a456-426614174001' } },
+    {},
+    '/functions/v1/ai-gateway/next-action',
+  );
+  assert.equal(activeResponse.status, 409);
+  assert.equal((await activeResponse.json()).error.code, 'active_action_exists');
+  assert.equal(existingAction.calls.length, 0);
+});
+
+test('next-action context loader applies caller RLS credentials and verifies project-step association', async () => {
+  const projectId = '123e4567-e89b-12d3-a456-426614174000';
+  const stepId = '123e4567-e89b-12d3-a456-426614174001';
+  const calls = [];
+  const loader = createNextActionContextLoader({
+    supabaseUrl: 'https://project.example.test',
+    anonKey: 'public-anon-key',
+    fetch: async (url, options) => {
+      const requestUrl = new URL(url);
+      calls.push({ requestUrl, options });
+      if (options.headers.Authorization !== 'Bearer owner-token') {
+        return Response.json([]);
+      }
+      if (requestUrl.pathname.endsWith('/project_actions')) return Response.json([]);
+      if (requestUrl.pathname.endsWith('/projects')) {
+        return Response.json([{
+          id: projectId,
+          title: 'Portfolio',
+          description: 'Une sélection de réalisations.',
+        }]);
+      }
+      if (requestUrl.pathname.endsWith('/project_steps')) {
+        return Response.json([{
+          id: stepId,
+          project_id: projectId,
+          name: 'Préparer',
+          description: 'Choisir quelques réalisations.',
+        }]);
+      }
+      return new Response(null, { status: 404 });
+    },
+  });
+  const context = await loader('owner-token', projectId, stepId);
+  assert.deepEqual(context, {
+    status: 'ready',
+    context: {
+      project_title: 'Portfolio',
+      project_description: 'Une sélection de réalisations.',
+      step_name: 'Préparer',
+      step_description: 'Choisir quelques réalisations.',
+    },
+  });
+  assert.equal(calls.length, 3);
+  assert.ok(calls.every(call => call.options.headers.apikey === 'public-anon-key'));
+  const stepRequest = calls.find(call => call.requestUrl.pathname.endsWith('/project_steps'));
+  assert.equal(stepRequest.requestUrl.searchParams.get('project_id'), `eq.${projectId}`);
+  assert.equal(stepRequest.requestUrl.searchParams.get('status'), 'eq.En cours');
+  const projectRequest = calls.find(call => call.requestUrl.pathname.endsWith('/projects'));
+  assert.equal(projectRequest.requestUrl.searchParams.get('status'), 'eq.Actif');
+
+  const foreignProject = await loader('other-user-token', projectId, stepId);
+  assert.deepEqual(foreignProject, { status: 'invalid_context' });
+
+  const mismatchedLoader = createNextActionContextLoader({
+    supabaseUrl: 'https://project.example.test',
+    anonKey: 'public-anon-key',
+    fetch: async url => {
+      const requestUrl = new URL(url);
+      if (requestUrl.pathname.endsWith('/project_actions')) return Response.json([]);
+      if (requestUrl.pathname.endsWith('/projects')) {
+        return Response.json([{ id: projectId, title: 'Portfolio', description: '' }]);
+      }
+      return Response.json([{
+        id: stepId,
+        project_id: '123e4567-e89b-12d3-a456-426614174099',
+        name: 'Foreign step',
+        description: '',
+      }]);
+    },
+  });
+  assert.deepEqual(
+    await mismatchedLoader('owner-token', projectId, stepId),
+    { status: 'invalid_context' },
+  );
+
+  const ambiguousLoader = createNextActionContextLoader({
+    supabaseUrl: 'https://project.example.test',
+    anonKey: 'public-anon-key',
+    fetch: async url => {
+      const requestUrl = new URL(url);
+      if (requestUrl.pathname.endsWith('/project_actions')) return Response.json([]);
+      if (requestUrl.pathname.endsWith('/projects')) {
+        return Response.json([{ id: projectId, title: 'Portfolio', description: '' }]);
+      }
+      return Response.json([
+        { id: stepId, project_id: projectId, name: 'Current one', description: '' },
+        { id: '123e4567-e89b-12d3-a456-426614174002', project_id: projectId, name: 'Current two', description: '' },
+      ]);
+    },
+  });
+  assert.deepEqual(
+    await ambiguousLoader('owner-token', projectId, stepId),
+    { status: 'invalid_context' },
+  );
+});
+
+test('next-action provider output exposes only valid proposal fields', async () => {
+  const valid = setup({
+    provider: async () => Response.json({
+      choices: [{
+        message: {
+          content: JSON.stringify({
+            assistant_message: 'Voici une proposition.',
+            proposal: {
+              title: 'Préparer une version simple',
+              description: '',
+              completion_criteria: 'Une version minimale est disponible.',
+            },
+          }),
+        },
+      }],
+    }),
+  });
+  const validResponse = await valid.send(
+    { input: { project_id: '123e4567-e89b-12d3-a456-426614174000', step_id: '123e4567-e89b-12d3-a456-426614174001' } },
+    {},
+    '/functions/v1/ai-gateway/next-action',
+  );
+  assert.deepEqual((await validResponse.json()).result.proposal, {
+    title: 'Préparer une version simple',
+    description: '',
+    completion_criteria: 'Une version minimale est disponible.',
+  });
+
+  const invalidResults = [
+    { ...nextActionProviderResult, extra: true },
+    { assistant_message: 'Proposition.', proposal: { ...nextActionProviderResult.proposal, weight: 1 } },
+    { assistant_message: 'Proposition.', proposal: { ...nextActionProviderResult.proposal, status: 'Active' } },
+    { assistant_message: 'Proposition.', proposal: { ...nextActionProviderResult.proposal, position: 0 } },
+    { assistant_message: 'Proposition.', proposal: { ...nextActionProviderResult.proposal, id: 'database-id' } },
+    { assistant_message: 'Proposition.', proposal: { ...nextActionProviderResult.proposal, title: ' ' } },
+    { assistant_message: 'Proposition.', proposal: { ...nextActionProviderResult.proposal, completion_criteria: '' } },
+    { assistant_message: 'Proposition.', proposal: { ...nextActionProviderResult.proposal, estimated_duration_minutes: 0 } },
+    { assistant_message: 'Proposition.', proposal: { ...nextActionProviderResult.proposal, estimated_duration_minutes: 1.5 } },
+    { assistant_message: 'Proposition.', proposal: { ...nextActionProviderResult.proposal, estimated_duration_minutes: '20' } },
+    { assistant_message: ' ', proposal: null },
+  ];
+  for (const result of invalidResults) {
+    const malformed = setup({
+      provider: async () => Response.json({
+        choices: [{ message: { content: JSON.stringify(result) } }],
+      }),
+    });
+    const response = await malformed.send(
+      { input: { project_id: '123e4567-e89b-12d3-a456-426614174000', step_id: '123e4567-e89b-12d3-a456-426614174001' } },
+      {},
+      '/functions/v1/ai-gateway/next-action',
+    );
+    assert.equal(response.status, 502);
+  }
+});
+
 test('unknown paths and suffixes are rejected before authentication or provider use', async () => {
   let authenticationCalls = 0;
   const { calls, send } = setup({
@@ -460,6 +769,7 @@ test('unknown paths and suffixes are rejected before authentication or provider 
     '/functions/v1/ai-gateway/unknown',
     '/functions/v1/ai-gateway/project-intake/',
     '/functions/v1/ai-gateway/roadmap-proposal/extra',
+    '/functions/v1/ai-gateway/next-action/extra',
     '/other/project-intake',
   ]) {
     const response = await send(validRequest, {}, route);

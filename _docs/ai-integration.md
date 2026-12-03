@@ -9,11 +9,12 @@ and is tested by Node's `node --test` harness. `supabase/config.toml` enables
 JWT verification for this function. The handler also validates the bearer
 token with Supabase Auth before it considers a provider request.
 
-The server maps exactly two routes to internal operation identities:
+The server maps exactly three routes to internal operation identities:
 `POST /functions/v1/ai-gateway/project-intake` maps to `project_intake`, and
-`POST /functions/v1/ai-gateway/roadmap-proposal` maps to `roadmap_proposal`.
-Every other path or suffix is rejected before authentication. Operation
-identity is derived from the route and is never accepted from the client.
+`POST /functions/v1/ai-gateway/roadmap-proposal` maps to `roadmap_proposal`,
+and `POST /functions/v1/ai-gateway/next-action` maps to `next_action`. Every
+other path or suffix is rejected before authentication. Operation identity is
+derived from the route and is never accepted from the client.
 
 The `project_intake` request contract remains:
 
@@ -90,18 +91,59 @@ not persist steps; the client presents the proposal for review and writes only
 after explicit user approval. The client cannot select a prompt, model,
 completion budget, or provider policy.
 
+The `next_action` request contract is:
+
+```json
+{
+  "input": {
+    "project_id": "00000000-0000-4000-8000-000000000001",
+    "step_id": "00000000-0000-4000-8000-000000000002",
+    "message": "Une précision facultative",
+    "history": [
+      { "role": "assistant", "content": "Une réponse précédente" },
+      { "role": "user", "content": "Une précision précédente" }
+    ]
+  }
+}
+```
+
+`project_id` and `step_id` are required UUIDs. `message` is optional and may
+contain 0–4,000 characters; `history` is optional and follows the shared
+limits of eight user/assistant messages, 1,200 characters per message, and
+5,000 characters total. Extra fields at any level are rejected before a
+provider request. The gateway reads the active project and its sole current
+`En cours` step through the caller's authenticated Supabase session and RLS.
+A missing, foreign, mismatched, non-current, or ambiguous step is rejected. An
+existing `Active` action causes a conflict response without provider use.
+
+Only the bounded project title/description and current step name/description
+are included in the provider prompt; database IDs and unrelated rows are not
+sent. The response is `{ "operation": "next_action", "result":
+{ "assistant_message": "...", "proposal": null } }` or contains a proposal
+with only `title`, `description`, `completion_criteria`, and optional
+positive integer `estimated_duration_minutes`. The proposal has no database
+identifiers, weight, status, or position and is not persisted by the gateway.
+The client creates one `project_actions` row only after explicit confirmation,
+relying on the existing table defaults for weight (`1`), status (`Active`),
+and `completed_at` (`null`). It checks for an existing active row and relies
+on the table's unique active-per-project index for concurrent confirmations.
+The client cannot select the operation, prompt, model, completion budget, or
+provider policy.
+
 ## Provider and safeguards
 
 The selected provider is Groq and the selected model is
 `openai/gpt-oss-20b`. The provider is called through its Chat Completions
 endpoint without an SDK. Each operation has an explicit
-`max_completion_tokens` value: intake uses 650 and roadmap proposals use 800.
-These are operation-specific limits, not a universal default.
+`max_completion_tokens` value: intake and next-action proposals use 650, and
+roadmap proposals use 800. These are operation-specific limits, not a
+universal default.
 
-Prompts include only the current operation's user message and the limited
-conversation history needed to continue it. Roadmap proposals receive no
-project database row or project ID at the provider boundary. Keep operational
-prompts targeted at 1,000–2,500 input tokens. The model's official
+Prompts include only the current operation's user message and limited
+conversation history; `next_action` additionally receives only the bounded
+project title/description and current step name/description. Roadmap proposals
+receive no project database row or project ID at the provider boundary. Keep
+operational prompts targeted at 1,000–2,500 input tokens. The model's official
 131,072-token context window is not a target: the owner-reported Free TPM
 quota makes the practical request budget much smaller.
 
