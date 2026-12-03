@@ -16,10 +16,21 @@ export type ProjectStepInput = Pick<ProjectStep, 'project_id' | 'name' | 'descri
 type Client = Pick<SupabaseClient, 'from' | 'rpc'>;
 const fields = 'id, project_id, name, description, milestone_date, status, position';
 
+function isValidDate(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const [, year, month, day] = match;
+  const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
+  return date.getUTCFullYear() === Number(year) &&
+    date.getUTCMonth() === Number(month) - 1 &&
+    date.getUTCDate() === Number(day);
+}
+
 export function validateStep(input: ProjectStepInput): string | null {
   if (!input.name?.trim()) return 'Le nom de l’étape est requis.';
   if (!['Terminée', 'En cours', 'À venir'].includes(input.status)) return 'Choisissez un statut valide.';
-  if (input.milestone_date && !/^\d{4}-\d{2}-\d{2}$/.test(input.milestone_date)) return 'La date doit être au format AAAA-MM-JJ.';
+  if (input.milestone_date && !isValidDate(input.milestone_date)) return 'La date doit être au format AAAA-MM-JJ.';
+  if (input.weight !== undefined && input.weight !== null && (!Number.isFinite(input.weight) || input.weight <= 0)) return 'Le poids doit être un nombre positif.';
   return null;
 }
 
@@ -39,6 +50,28 @@ export async function saveProjectStep(client: Client, input: ProjectStepInput, i
     : query.insert(value).select(fields).single());
   if (error || !data) throw new Error('Impossible d’enregistrer cette étape.');
   return data as unknown as ProjectStep;
+}
+
+export async function saveConfirmedProjectSteps(
+  client: Client,
+  projectId: string,
+  steps: Array<Pick<ProjectStepInput, 'name' | 'description' | 'milestone_date'>>,
+): Promise<ProjectStep[]> {
+  if (!steps.length) throw new Error('Aucune étape à confirmer.');
+  const confirmedSteps = steps.map((step, index) => ({
+    project_id: projectId,
+    ...step,
+    status: index === 0 ? 'En cours' as const : 'À venir' as const,
+    weight: 1,
+  }));
+  for (const step of confirmedSteps) {
+    const invalid = validateStep(step);
+    if (invalid) throw new Error(invalid);
+  }
+  for (const step of confirmedSteps) {
+    await saveProjectStep(client, step);
+  }
+  return loadProjectSteps(client, projectId);
 }
 
 export async function reorderProjectSteps(client: Client, projectId: string, ids: string[]): Promise<void> {

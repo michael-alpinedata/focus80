@@ -26,6 +26,18 @@ const providerResult = {
   assistant_message: 'Quel type de photographie souhaitez-vous apprendre ?',
   proposal: null,
 };
+const roadmapProviderResult = {
+  assistant_message: 'Voici une progression possible à examiner.',
+  proposal: {
+    steps: [
+      {
+        name: 'Choisir un sujet',
+        description: '',
+        milestone_date: null,
+      },
+    ],
+  },
+};
 
 function setup(overrides = {}) {
   const calls = [];
@@ -328,22 +340,111 @@ test('preflight requests are supported and other methods are rejected', async ()
   assert.equal(get.status, 405);
 });
 
-test('roadmap proposal route is server-mapped but remains unimplemented', async () => {
-  const { calls, send } = setup();
+test('roadmap proposal route validates its contract and returns only approved schema fields', async () => {
+  const { calls, send } = setup({
+    provider: async (_url, options) => {
+      calls.push({ url: _url, options });
+      return Response.json({
+        choices: [{ message: { content: JSON.stringify(roadmapProviderResult) } }],
+      });
+    },
+  });
   const response = await send(
-    {},
+    {
+      input: {
+        project_id: '123e4567-e89b-12d3-a456-426614174000',
+        message: 'Propose un parcours initial.',
+        history: [{ role: 'user', content: 'Je vise un premier résultat concret.' }],
+      },
+    },
     {},
     '/functions/v1/ai-gateway/roadmap-proposal',
   );
-  assert.equal(response.status, 501);
+  assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), {
-    error: {
-      code: 'operation_not_implemented',
-      message: 'This AI operation is not available yet.',
-      operation: 'roadmap_proposal',
-    },
+    operation: 'roadmap_proposal',
+    result: roadmapProviderResult,
   });
+  assert.equal(calls.length, 1);
+  const providerBody = JSON.parse(calls[0].options.body);
+  assert.equal(providerBody.max_completion_tokens, 800);
+  assert.equal(providerBody.model, 'openai/gpt-oss-20b');
+  assert.deepEqual(providerBody.messages.slice(1), [
+    { role: 'user', content: 'Je vise un premier résultat concret.' },
+    { role: 'user', content: 'Propose un parcours initial.' },
+  ]);
+  assert.equal(JSON.stringify(providerBody).includes('123e4567-e89b-12d3-a456-426614174000'), false);
+  assert.equal(JSON.stringify(providerBody).includes('roadmap_proposal'), false);
+});
+
+test('invalid roadmap payloads are rejected before provider use', async () => {
+  const { calls, send } = setup();
+  const validInput = {
+    project_id: '123e4567-e89b-12d3-a456-426614174000',
+    message: 'Propose un parcours initial.',
+  };
+  const invalidBodies = [
+    { input: { ...validInput, project_id: 'project-1' } },
+    { input: { ...validInput, message: ' ' } },
+    { input: { ...validInput, message: 'x'.repeat(4_001) } },
+    { input: { ...validInput, extra: true } },
+    { input: { ...validInput, operation: 'roadmap_proposal' } },
+    { input: { ...validInput, history: Array(9).fill({ role: 'user', content: 'x' }) } },
+    { input: { ...validInput, history: [{ role: 'user', content: 'x'.repeat(1_201) }] } },
+    { input: { ...validInput, history: Array(5).fill({ role: 'assistant', content: 'x'.repeat(1_001) }) } },
+    { input: { ...validInput, history: [{ role: 'system', content: 'x' }] } },
+    { input: { ...validInput, history: [{ role: 'user', content: 'x', extra: true }] } },
+    { input: { ...validInput }, prompt: 'forbidden' },
+    { input: { ...validInput }, model: 'forbidden' },
+    { input: { ...validInput }, provider: 'forbidden' },
+    { input: { ...validInput }, budget: 12 },
+  ];
+  for (const body of invalidBodies) {
+    const response = await send(
+      body,
+      {},
+      '/functions/v1/ai-gateway/roadmap-proposal',
+    );
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).error.code, 'invalid_request');
+  }
   assert.equal(calls.length, 0);
+});
+
+test('roadmap provider output rejects non-schema fields and invalid dates', async () => {
+  const invalidResults = [
+    { ...roadmapProviderResult, extra: true },
+    {
+      assistant_message: 'Proposition.',
+      proposal: { steps: [{ name: 'Une étape', description: '', milestone_date: null, weight: 1 }] },
+    },
+    {
+      assistant_message: 'Proposition.',
+      proposal: { steps: [{ name: 'Une étape', description: '', milestone_date: '2026-02-30' }] },
+    },
+    {
+      assistant_message: 'Proposition.',
+      proposal: { steps: [{ name: ' ', description: '', milestone_date: null }] },
+    },
+    {
+      assistant_message: 'Proposition.',
+      proposal: { steps: [{ name: 'Une étape', description: '', milestone_date: null, status: 'En cours' }] },
+    },
+  ];
+  for (const result of invalidResults) {
+    const malformed = setup({
+      provider: async () => Response.json({
+        choices: [{ message: { content: JSON.stringify(result) } }],
+      }),
+    });
+    const response = await malformed.send(
+      { input: { project_id: '123e4567-e89b-12d3-a456-426614174000', message: 'Propose un parcours.' } },
+      {},
+      '/functions/v1/ai-gateway/roadmap-proposal',
+    );
+    assert.equal(response.status, 502);
+    assert.equal((await response.json()).error.code, 'provider_error');
+  }
 });
 
 test('unknown paths and suffixes are rejected before authentication or provider use', async () => {

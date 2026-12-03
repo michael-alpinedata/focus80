@@ -27,7 +27,10 @@ test('step validation requires a name and permits an empty optional milestone', 
   assert.equal(validateStep(step), null);
   assert.match(validateStep({ ...step, name: '  ' }), /nom/i);
   assert.match(validateStep({ ...step, milestone_date: 'tomorrow' }), /AAAA-MM-JJ/i);
+  assert.match(validateStep({ ...step, milestone_date: '2027-02-30' }), /AAAA-MM-JJ/i);
   assert.match(validateStep({ ...step, status: 'Retard' }), /statut/i);
+  assert.match(validateStep({ ...step, weight: 0 }), /poids/i);
+  assert.match(validateStep({ ...step, weight: Number.POSITIVE_INFINITY }), /poids/i);
 });
 
 test('step creation normalizes optional fields and scopes updates to the project', async () => {

@@ -400,7 +400,12 @@ export default function ProjectsScreen({ client, onBack }: Props) {
             <Text>Échéance : aucune</Text>
           )}
           {selected.status === 'Actif' ? (
-            <ProjectRoadmap client={client} projectId={selected.id} />
+            <ProjectRoadmap
+              client={client}
+              projectId={selected.id}
+              projectTitle={selected.title}
+              projectDescription={selected.description}
+            />
           ) : null}
           {error ? (
             <Text accessibilityLiveRegion="polite" style={s.error}>
