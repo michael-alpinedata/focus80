@@ -73,7 +73,7 @@ function createHarness(initialOverrides = {}, behavior = {}) {
   }
   const initialized = states.map(() => true);
   let hookIndex = 0;
-  const calls = { confirm: [], manual: [], saveStep: [], refuse: [], replace: [] };
+  const calls = { confirm: [], decompose: [], manual: [], saveStep: [], refuse: [], replace: [] };
   const action = {
     id: 'action-1',
     project_id: currentStep.project_id,
@@ -127,6 +127,28 @@ function createHarness(initialOverrides = {}, behavior = {}) {
       },
     },
     '../lib/project-actions-ai': {
+      requestDecomposeActionProposal: async (...args) => {
+        calls.decompose.push(args);
+        if (behavior.decompose) return behavior.decompose(...args);
+        return {
+          assistant_message: 'Voici des actions plus petites.',
+          proposal: {
+            actions: [
+              {
+                title: 'Sous-action 1',
+                description: 'Premier petit pas',
+                completion_criteria: 'Premier pas prêt.',
+                estimated_duration_minutes: 10,
+              },
+              {
+                title: 'Sous-action 2',
+                description: '',
+                completion_criteria: 'Deuxième pas prêt.',
+              },
+            ],
+          },
+        };
+      },
       requestNextActionProposal: async () => ({
         assistant_message: '',
         proposal,
@@ -149,7 +171,7 @@ function createHarness(initialOverrides = {}, behavior = {}) {
         calls.manual.push(args);
         return action;
       },
-      loadActiveProjectAction: async () => null,
+      loadActiveProjectAction: async () => (behavior.loadActive ? behavior.loadActive() : null),
       refuseNextProjectAction: async (...args) => {
         calls.refuse.push(args);
         if (behavior.refuse) return behavior.refuse(...args);
@@ -391,4 +413,289 @@ test('new-step action confirmation explicitly creates the step before its attach
   assert.equal(harness.calls.saveStep[0].status, 'À venir');
   assert.equal(harness.calls.manual.length, 1);
   assert.equal(harness.calls.manual[0][2], 'new-step');
+});
+
+test('decompose button is hidden when an active action exists or no unique current step or proposal exists', () => {
+  const activeHarness = createHarness({
+    17: {
+      id: 'active-1',
+      project_id: currentStep.project_id,
+      step_id: currentStep.id,
+      title: 'Action active existante',
+      description: 'Ne pas modifier',
+      completion_criteria: 'Critère.',
+      estimated_duration_minutes: 15,
+    },
+    19: proposal,
+  });
+  const activeText = textContent(activeHarness.render()).join(' ');
+  assert.equal(activeText.includes('Décomposer davantage'), false);
+  assert.ok(activeText.includes('Action active existante'));
+
+  const noStepHarness = createHarness({ 0: [], 19: proposal });
+  assert.equal(textContent(noStepHarness.render()).join(' ').includes('Décomposer davantage'), false);
+
+  const twoStepsHarness = createHarness({
+    0: [currentStep, { ...currentStep, id: 'step-2', name: 'Deuxième en cours' }],
+    19: proposal,
+  });
+  assert.equal(textContent(twoStepsHarness.render()).join(' ').includes('Décomposer davantage'), false);
+
+  const noProposalHarness = createHarness({ 19: null });
+  assert.equal(textContent(noProposalHarness.render()).join(' ').includes('Décomposer davantage'), false);
+});
+
+test('decompose sends edited or replaced proposal without persistence and displays 2 to 4 smaller actions cleanly', async () => {
+  const smallerActions = [
+    {
+      title: 'Ouvrir une note vide',
+      description: 'Créer un fichier brouillon.',
+      completion_criteria: 'Une note existe.',
+      estimated_duration_minutes: 5,
+    },
+    {
+      title: 'Lister trois sections',
+      description: '',
+      completion_criteria: 'Trois titres sont écrits.',
+    },
+    {
+      title: 'Relire rapidement',
+      description: 'Vérifier la cohérence.',
+      completion_criteria: 'Le plan tient la route.',
+      estimated_duration_minutes: 10,
+    },
+  ];
+  const harness = createHarness({
+    19: proposal,
+    20: 'Voici la proposition.',
+  }, {
+    decompose: async () => ({
+      assistant_message: 'Voici trois petites actions.',
+      proposal: { actions: smallerActions },
+    }),
+  });
+  let tree = harness.render();
+  findButton(tree, 'Modifier la proposition').props.onPress();
+  tree = harness.render();
+  findInput(tree, 'Titre de la prochaine action').props.onChangeText('Plan local ajusté');
+  findInput(tree, 'Description de la prochaine action (facultative)').props.onChangeText('Description ajustée');
+  tree = harness.render();
+
+  await findButton(tree, 'Décomposer davantage').props.onPress();
+  await new Promise(resolve => setImmediate(resolve));
+  tree = harness.render();
+
+  assert.equal(harness.calls.decompose.length, 1);
+  assert.deepEqual(harness.calls.decompose[0].slice(1), [
+    currentStep.project_id,
+    currentStep.id,
+    {
+      ...proposal,
+      title: 'Plan local ajusté',
+      description: 'Description ajustée',
+    },
+    undefined,
+  ]);
+  assert.equal(harness.calls.confirm.length, 0);
+  assert.equal(harness.calls.refuse.length, 0);
+
+  const flattened = textContent(tree).join(' ').replace(/\s+/g, ' ');
+  assert.ok(flattened.includes('Actions plus petites proposées pour Préparer'));
+  assert.ok(flattened.includes('Ouvrir une note vide'));
+  assert.ok(flattened.includes('Lister trois sections'));
+  assert.ok(flattened.includes('Relire rapidement'));
+  assert.ok(flattened.includes('Durée estimée : 5 min'));
+  assert.equal(flattened.includes('Plan local ajusté'), false);
+  assert.equal(flattened.includes(currentStep.project_id), false);
+  assert.equal(flattened.includes(currentStep.id), false);
+  assert.equal(/\b(weight|poids|status|statut|position|Active|Refusée)\b/i.test(flattened), false);
+
+  // Also available after replacement via #13
+  const replaceHarness = createHarness({ 19: proposal }, {
+    replace: async () => ({
+      assistant_message: 'Proposition de remplacement.',
+      proposal: { ...proposal, title: 'Action remplacée' },
+    }),
+  });
+  tree = replaceHarness.render();
+  await findButton(tree, 'Remplacer cette proposition').props.onPress();
+  await new Promise(resolve => setImmediate(resolve));
+  tree = replaceHarness.render();
+  findButton(tree, 'Décomposer davantage');
+});
+
+test('selecting, editing, and confirming one decomposed action persists only that action and clears the rest', async () => {
+  const smallerActions = [
+    {
+      title: 'Petite action 1',
+      description: 'Desc 1',
+      completion_criteria: 'Critère 1',
+      estimated_duration_minutes: 5,
+    },
+    {
+      title: 'Petite action 2',
+      description: 'Desc 2',
+      completion_criteria: 'Critère 2',
+      estimated_duration_minutes: 10,
+    },
+  ];
+  const harness = createHarness({ 19: proposal }, {
+    decompose: async () => ({
+      assistant_message: 'Deux petites actions.',
+      proposal: { actions: smallerActions },
+    }),
+  });
+  let tree = harness.render();
+  await findButton(tree, 'Décomposer davantage').props.onPress();
+  await new Promise(resolve => setImmediate(resolve));
+  tree = harness.render();
+
+  findButton(tree, 'Petite action 2').props.onPress();
+  tree = harness.render();
+  findButton(tree, 'Modifier la proposition').props.onPress();
+  tree = harness.render();
+  findInput(tree, 'Titre de l’action proposée').props.onChangeText('Petite action 2 affinée');
+  findInput(tree, 'Description de l’action proposée (facultative)').props.onChangeText('Détail affiné');
+  tree = harness.render();
+
+  await findButton(tree, 'Confirmer la prochaine action').props.onPress();
+  await new Promise(resolve => setImmediate(resolve));
+  tree = harness.render();
+
+  assert.equal(harness.calls.confirm.length, 1);
+  assert.deepEqual(harness.calls.confirm[0].slice(1), [
+    currentStep.project_id,
+    currentStep.id,
+    {
+      ...smallerActions[1],
+      title: 'Petite action 2 affinée',
+      description: 'Détail affiné',
+    },
+  ]);
+  const flattened = textContent(tree).join(' ').replace(/\s+/g, ' ');
+  assert.ok(flattened.includes('Action actuelle'));
+  assert.equal(flattened.includes('Petite action 1'), false);
+  assert.equal(flattened.includes('Décomposer davantage'), false);
+});
+
+test('further decomposition and cancellation preserve prior state with zero persistence', async () => {
+  let stepCount = 0;
+  const harness = createHarness({ 19: proposal }, {
+    decompose: async () => {
+      stepCount += 1;
+      if (stepCount === 1) {
+        return {
+          assistant_message: 'Niveau 1.',
+          proposal: {
+            actions: [
+              { title: 'Niveau 1 A', description: '', completion_criteria: 'Critère A' },
+              { title: 'Niveau 1 B', description: '', completion_criteria: 'Critère B' },
+            ],
+          },
+        };
+      }
+      return {
+        assistant_message: 'Niveau 2.',
+        proposal: {
+          actions: [
+            { title: 'Niveau 2 A', description: '', completion_criteria: 'Critère 2A' },
+            { title: 'Niveau 2 B', description: '', completion_criteria: 'Critère 2B' },
+          ],
+        },
+      };
+    },
+  });
+  let tree = harness.render();
+  await findButton(tree, 'Décomposer davantage').props.onPress();
+  await new Promise(resolve => setImmediate(resolve));
+  tree = harness.render();
+  findButton(tree, 'Niveau 1 B').props.onPress();
+  tree = harness.render();
+  findInput(tree, 'Précision facultative pour décomposer').props.onChangeText('Encore plus simple');
+  tree = harness.render();
+
+  await findButton(tree, 'Décomposer davantage').props.onPress();
+  await new Promise(resolve => setImmediate(resolve));
+  tree = harness.render();
+  assert.equal(harness.calls.decompose.length, 2);
+  assert.equal(harness.calls.decompose[1][3].title, 'Niveau 1 B');
+  assert.equal(harness.calls.decompose[1][4], 'Encore plus simple');
+  assert.ok(textContent(tree).join(' ').includes('Niveau 2 A'));
+
+  findButton(tree, 'Annuler la décomposition').props.onPress();
+  tree = harness.render();
+  assert.ok(textContent(tree).join(' ').includes('Niveau 1 A'));
+
+  findButton(tree, 'Annuler la décomposition').props.onPress();
+  tree = harness.render();
+  assert.ok(textContent(tree).join(' ').includes(proposal.title));
+  assert.equal(harness.calls.confirm.length, 0);
+  assert.equal(harness.calls.refuse.length, 0);
+});
+
+test('decompose errors and null proposal keep the current proposal, allow retry, and reload on active conflict', async () => {
+  let attempt = 0;
+  const harness = createHarness({ 19: proposal }, {
+    decompose: async () => {
+      attempt += 1;
+      if (attempt === 1) throw new Error('Service indisponible.');
+      if (attempt === 2) return { assistant_message: 'Déjà assez petite.', proposal: null };
+      return {
+        assistant_message: 'Voici deux actions.',
+        proposal: {
+          actions: [
+            { title: 'Étape A', description: '', completion_criteria: 'Fait A' },
+            { title: 'Étape B', description: '', completion_criteria: 'Fait B' },
+          ],
+        },
+      };
+    },
+  });
+
+  let tree = harness.render();
+  await findButton(tree, 'Décomposer davantage').props.onPress();
+  await new Promise(resolve => setImmediate(resolve));
+  tree = harness.render();
+  assert.ok(textContent(tree).join(' ').includes('Service indisponible.'));
+  assert.ok(textContent(tree).join(' ').includes(proposal.title));
+  assert.equal(harness.calls.confirm.length, 0);
+  assert.equal(harness.calls.refuse.length, 0);
+
+  await findButton(tree, 'Décomposer davantage').props.onPress();
+  await new Promise(resolve => setImmediate(resolve));
+  tree = harness.render();
+  assert.ok(textContent(tree).join(' ').includes('Déjà assez petite.'));
+  assert.ok(textContent(tree).join(' ').includes(proposal.title));
+  assert.equal(harness.calls.confirm.length, 0);
+  assert.equal(harness.calls.refuse.length, 0);
+
+  await findButton(tree, 'Décomposer davantage').props.onPress();
+  await new Promise(resolve => setImmediate(resolve));
+  tree = harness.render();
+  assert.ok(textContent(tree).join(' ').includes('Étape A'));
+
+  const conflictAction = {
+    id: 'concurrent-active-1',
+    project_id: currentStep.project_id,
+    step_id: currentStep.id,
+    title: 'Action active concurrente',
+    description: '',
+    completion_criteria: 'Déjà confirmée.',
+    estimated_duration_minutes: null,
+  };
+  const conflictHarness = createHarness({ 19: proposal }, {
+    decompose: async () => {
+      throw new Error('Impossible de décomposer cette action.');
+    },
+    loadActive: async () => conflictAction,
+  });
+  tree = conflictHarness.render();
+  await findButton(tree, 'Décomposer davantage').props.onPress();
+  await new Promise(resolve => setImmediate(resolve));
+  tree = conflictHarness.render();
+  const conflictText = textContent(tree).join(' ');
+  assert.ok(conflictText.includes('Action actuelle'));
+  assert.ok(conflictText.includes('Action active concurrente'));
+  assert.equal(conflictText.includes('Impossible de décomposer'), false);
+  assert.equal(conflictHarness.calls.confirm.length, 0);
 });

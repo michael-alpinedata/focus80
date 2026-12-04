@@ -9,11 +9,12 @@ and is tested by Node's `node --test` harness. `supabase/config.toml` enables
 JWT verification for this function. The handler also validates the bearer
 token with Supabase Auth before it considers a provider request.
 
-The server maps exactly four routes to internal operation identities:
-`POST /functions/v1/ai-gateway/project-intake` maps to `project_intake`, and
+The server maps exactly five routes to internal operation identities:
+`POST /functions/v1/ai-gateway/project-intake` maps to `project_intake`,
 `POST /functions/v1/ai-gateway/roadmap-proposal` maps to `roadmap_proposal`,
-`POST /functions/v1/ai-gateway/next-action` maps to `next_action`, and
-`POST /functions/v1/ai-gateway/replace-action` maps to `replace_action`. Every
+`POST /functions/v1/ai-gateway/next-action` maps to `next_action`,
+`POST /functions/v1/ai-gateway/replace-action` maps to `replace_action`, and
+`POST /functions/v1/ai-gateway/decompose-action` maps to `decompose_action`. Every
 other path or suffix is rejected before authentication. Operation identity is
 derived from the route and is never accepted from the client.
 
@@ -167,20 +168,65 @@ displayed proposal as `Refusée` through its session-scoped Supabase client
 before invoking this route; a replacement response remains unpersisted and
 can become `Active` only through the explicit confirmation flow.
 
+The `decompose_action` request contract is:
+
+```json
+{
+  "input": {
+    "project_id": "00000000-0000-4000-8000-000000000001",
+    "step_id": "00000000-0000-4000-8000-000000000002",
+    "action": {
+      "title": "Rédiger le plan initial",
+      "description": "Un brouillon simple",
+      "completion_criteria": "Un plan court permet de commencer.",
+      "estimated_duration_minutes": 20
+    },
+    "message": "Une précision facultative"
+  }
+}
+```
+
+`project_id` and `step_id` are required UUIDs. `action` is required and contains
+only `title` (non-empty, ≤ 300 characters), `description` (string, ≤ 1,200
+characters), `completion_criteria` (non-empty, ≤ 1,200 characters), and
+optional positive integer `estimated_duration_minutes`. `message` is optional
+(0–4,000 characters). Extra fields at any level (`operation`, `prompt`, `model`,
+`provider`, `budget`, `weight`, `status`, `position`, `id`, `user_id`, etc.) are
+rejected (`400 invalid_request`) before context lookup or provider use. The
+gateway authenticates the caller and uses the caller's session bearer token and
+RLS to verify that the project is `Actif`, `step_id` is its sole current
+`En cours` step (`404 invalid_context` otherwise), and no `Active` action
+exists (`409 active_action_exists` without provider use).
+
+Only the bounded project title/description, current step name/description,
+bounded `action` fields, and optional `message` are included in the provider
+prompt; database IDs, user IDs, and unrelated rows are never sent. The response
+is `{ "operation": "decompose_action", "result": { "assistant_message": "...",
+"proposal": null } }` or `{ "proposal": { "actions": [...] } }` with 2 to 4
+unpersisted actions containing only `title`, `description`,
+`completion_criteria`, and optional positive integer
+`estimated_duration_minutes`. Any provider output outside this schema (0, 1, > 4
+actions or extra/invalid fields) is rejected with `502 provider_error`. The
+operation uses `max_completion_tokens = 800`, per-user caching, and the shared
+isolate throttles. The gateway never persists proposed actions; the client
+persists at most one explicitly confirmed action on the same `project_id` and
+`step_id`.
+
 ## Provider and safeguards
 
 The selected provider is Groq and the selected model is
 `openai/gpt-oss-20b`. The provider is called through its Chat Completions
 endpoint without an SDK. Each operation has an explicit
-`max_completion_tokens` value: intake and next-action proposals use 650, and
-roadmap proposals use 800. These are operation-specific limits, not a
-universal default.
+`max_completion_tokens` value: intake, next-action, and replacement proposals
+use 650, and roadmap and decompose-action proposals use 800. These are
+operation-specific limits, not a universal default.
 
 Prompts include only the current operation's user message and limited
 conversation history; `next_action` additionally receives only the bounded
-project title/description and current step name/description, while
-`replace_action` receives those same fields and a bounded subset of the
-project's refused-action content. Roadmap proposals receive no project
+project title/description and current step name/description, `replace_action`
+receives those same fields and a bounded subset of the project's refused-action
+content, and `decompose_action` receives those same bounded project/step fields
+plus the bounded action to decompose and optional user message. Roadmap proposals receive no project
 database row or project ID at the provider boundary. Keep operational prompts
 targeted at 1,000–2,500 input tokens. The model's official
 131,072-token context window is not a target: the owner-reported Free TPM

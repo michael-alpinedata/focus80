@@ -26,6 +26,7 @@ import {
   type StepStatus,
 } from '../lib/project-steps';
 import {
+  requestDecomposeActionProposal,
   requestReplacementActionProposal,
   requestNextActionProposal,
   type NextActionProposal,
@@ -44,6 +45,11 @@ interface Props {
   projectTitle?: string;
   projectDescription?: string;
 }
+
+type DecompositionLevel = {
+  assistantMessage: string;
+  actions: NextActionProposal[];
+};
 
 const statuses: StepStatus[] = ['À venir', 'En cours', 'Terminée'];
 
@@ -103,6 +109,14 @@ export default function ProjectRoadmap({
   const [manualStepDescription, setManualStepDescription] = useState('');
   const [nextActionRejectionReason, setNextActionRejectionReason] = useState('');
   const [replacementPending, setReplacementPending] = useState(false);
+  const [decompositionLevels, setDecompositionLevels] =
+    useState<DecompositionLevel[]>([]);
+  const [selectedDecomposedIndex, setSelectedDecomposedIndex] = useState(0);
+  const [editingDecomposedAction, setEditingDecomposedAction] = useState(false);
+  const [decomposedActionTitle, setDecomposedActionTitle] = useState('');
+  const [decomposedActionDescription, setDecomposedActionDescription] =
+    useState('');
+  const [decomposeMessage, setDecomposeMessage] = useState('');
 
   const refresh = useCallback(async (): Promise<ProjectStep[] | null> => {
     try {
@@ -136,6 +150,12 @@ export default function ProjectRoadmap({
     setNextActionRejectionReason('');
     setReplacementPending(false);
     setEditingNextAction(false);
+    setDecompositionLevels([]);
+    setSelectedDecomposedIndex(0);
+    setEditingDecomposedAction(false);
+    setDecomposedActionTitle('');
+    setDecomposedActionDescription('');
+    setDecomposeMessage('');
     setManualActionOpen(false);
     void refresh();
   }, [refresh]);
@@ -281,6 +301,39 @@ export default function ProjectRoadmap({
 
   const currentSteps = steps.filter(step => step.status === 'En cours');
   const currentStep = currentSteps.length === 1 ? currentSteps[0] : null;
+  const currentDecomposition = decompositionLevels.length > 0
+    ? decompositionLevels[decompositionLevels.length - 1]
+    : null;
+  const selectedDecomposedAction = currentDecomposition
+    ? currentDecomposition.actions[selectedDecomposedIndex] ?? null
+    : null;
+
+  const clearPendingActionProposals = () => {
+    setNextActionProposal(null);
+    setNextActionAssistantMessage('');
+    setNextActionMessage('');
+    setNextActionRejectionReason('');
+    setReplacementPending(false);
+    setEditingNextAction(false);
+    setDecompositionLevels([]);
+    setSelectedDecomposedIndex(0);
+    setEditingDecomposedAction(false);
+    setDecomposedActionTitle('');
+    setDecomposedActionDescription('');
+    setDecomposeMessage('');
+  };
+
+  const reloadActiveActionOnConflict = async (): Promise<boolean> => {
+    try {
+      const existingAction = await loadActiveProjectAction(client, projectId);
+      if (!existingAction) return false;
+      setActiveAction(existingAction);
+      clearPendingActionProposals();
+      return true;
+    } catch {
+      return false;
+    }
+  };
 
   const requestNextAction = async () => {
     if (!currentStep || activeAction || nextActionProposal) return;
@@ -306,18 +359,7 @@ export default function ProjectRoadmap({
         setError('La proposition refusée a été conservée, mais aucune nouvelle proposition n’est disponible. Réessayez.');
       }
     } catch (e) {
-      try {
-        const existingAction = await loadActiveProjectAction(client, projectId);
-        if (existingAction) {
-          setActiveAction(existingAction);
-          setNextActionProposal(null);
-          setNextActionAssistantMessage('');
-          setReplacementPending(false);
-          return;
-        }
-      } catch {
-        // Keep the original request error when the active action cannot be reloaded.
-      }
+      if (await reloadActiveActionOnConflict()) return;
       const reason = e instanceof Error ? e.message : 'Impossible de proposer la prochaine action.';
       setError(replacementPending
         ? `La proposition refusée a été conservée. ${reason} Réessayez.`
@@ -375,16 +417,7 @@ export default function ProjectRoadmap({
         setError('La proposition refusée a été conservée, mais aucune nouvelle proposition n’est disponible. Réessayez.');
       }
     } catch (e) {
-      try {
-        const existingAction = await loadActiveProjectAction(client, projectId);
-        if (existingAction) {
-          setActiveAction(existingAction);
-          setReplacementPending(false);
-          return;
-        }
-      } catch {
-        // Keep the replacement error if the active action cannot be reloaded.
-      }
+      if (await reloadActiveActionOnConflict()) return;
       const reason = e instanceof Error
         ? e.message
         : 'Impossible de proposer une action de remplacement.';
@@ -394,8 +427,8 @@ export default function ProjectRoadmap({
     }
   };
 
-  const confirmNextAction = async () => {
-    if (!currentStep || !nextActionProposal || activeAction) return;
+  const confirmProposal = async (proposalToConfirm: NextActionProposal) => {
+    if (!currentStep || activeAction || nextActionSaving) return;
     setNextActionSaving(true);
     setError('');
     try {
@@ -403,26 +436,149 @@ export default function ProjectRoadmap({
         client,
         projectId,
         currentStep.id,
-        editingNextAction
-          ? {
-            ...nextActionProposal,
-            title: nextActionTitle,
-            description: nextActionDescription,
-          }
-          : nextActionProposal,
+        proposalToConfirm,
       );
       setActiveAction(savedAction);
-      setNextActionProposal(null);
-      setNextActionAssistantMessage('');
-      setNextActionMessage('');
-      setNextActionRejectionReason('');
-      setReplacementPending(false);
-      setEditingNextAction(false);
+      clearPendingActionProposals();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Impossible d’enregistrer la prochaine action.');
     } finally {
       setNextActionSaving(false);
     }
+  };
+
+  const confirmNextAction = async () => {
+    if (!nextActionProposal) return;
+    await confirmProposal(
+      editingNextAction
+        ? {
+          ...nextActionProposal,
+          title: nextActionTitle,
+          description: nextActionDescription,
+        }
+        : nextActionProposal,
+    );
+  };
+
+  const decomposeCurrentAction = async () => {
+    if (!currentStep || activeAction || nextActionSaving) return;
+    const sourceProposal = currentDecomposition
+      ? (selectedDecomposedAction
+        ? (editingDecomposedAction
+          ? {
+            ...selectedDecomposedAction,
+            title: decomposedActionTitle,
+            description: decomposedActionDescription,
+          }
+          : selectedDecomposedAction)
+        : null)
+      : (nextActionProposal
+        ? (editingNextAction
+          ? {
+            ...nextActionProposal,
+            title: nextActionTitle,
+            description: nextActionDescription,
+          }
+          : nextActionProposal)
+        : null);
+    if (!sourceProposal) return;
+
+    setNextActionSaving(true);
+    setError('');
+    try {
+      const trimmedMessage = decomposeMessage.trim();
+      const result = await requestDecomposeActionProposal(
+        client,
+        projectId,
+        currentStep.id,
+        sourceProposal,
+        trimmedMessage ? trimmedMessage : undefined,
+      );
+      if (!result.proposal) {
+        setError(
+          result.assistant_message
+            ? `Aucune décomposition disponible. ${result.assistant_message}`
+            : 'Aucune décomposition disponible. Vous pouvez réessayer ou poursuivre avec la proposition affichée.',
+        );
+        return;
+      }
+      const nextActions = result.proposal.actions;
+      setDecompositionLevels(previous => [
+        ...previous,
+        {
+          assistantMessage: result.assistant_message,
+          actions: nextActions,
+        },
+      ]);
+      setSelectedDecomposedIndex(0);
+      setEditingDecomposedAction(false);
+      setDecomposedActionTitle(nextActions[0].title);
+      setDecomposedActionDescription(nextActions[0].description);
+      setDecomposeMessage('');
+    } catch (e) {
+      if (await reloadActiveActionOnConflict()) return;
+      setError(
+        e instanceof Error
+          ? e.message
+          : 'Impossible de décomposer cette action.',
+      );
+    } finally {
+      setNextActionSaving(false);
+    }
+  };
+
+  const selectDecomposedAction = (index: number) => {
+    if (!currentDecomposition) return;
+    const action = currentDecomposition.actions[index];
+    if (!action) return;
+    setSelectedDecomposedIndex(index);
+    setEditingDecomposedAction(false);
+    setDecomposedActionTitle(action.title);
+    setDecomposedActionDescription(action.description);
+    setError('');
+  };
+
+  const editDecomposedAction = () => {
+    if (!selectedDecomposedAction) return;
+    setDecomposedActionTitle(selectedDecomposedAction.title);
+    setDecomposedActionDescription(selectedDecomposedAction.description);
+    setEditingDecomposedAction(true);
+    setError('');
+  };
+
+  const cancelDecomposedActionEdit = () => {
+    if (!selectedDecomposedAction) return;
+    setDecomposedActionTitle(selectedDecomposedAction.title);
+    setDecomposedActionDescription(selectedDecomposedAction.description);
+    setEditingDecomposedAction(false);
+    setError('');
+  };
+
+  const confirmDecomposedAction = async () => {
+    if (!selectedDecomposedAction) return;
+    await confirmProposal(
+      editingDecomposedAction
+        ? {
+          ...selectedDecomposedAction,
+          title: decomposedActionTitle,
+          description: decomposedActionDescription,
+        }
+        : selectedDecomposedAction,
+    );
+  };
+
+  const cancelDecomposition = () => {
+    setDecompositionLevels(previous => {
+      const next = previous.slice(0, -1);
+      const restored = next[next.length - 1]?.actions[0];
+      setSelectedDecomposedIndex(0);
+      setEditingDecomposedAction(false);
+      setDecomposedActionTitle(restored?.title ?? '');
+      setDecomposedActionDescription(restored?.description ?? '');
+      setDecomposeMessage('');
+      setError('');
+      return next;
+    });
   };
 
   const editNextAction = () => {
@@ -485,6 +641,7 @@ export default function ProjectRoadmap({
       const currentAction = await loadActiveProjectAction(client, projectId);
       if (currentAction) {
         setActiveAction(currentAction);
+        clearPendingActionProposals();
         cancelManualAction();
         return;
       }
@@ -515,6 +672,7 @@ export default function ProjectRoadmap({
       );
       if (createdStep) await refresh();
       setActiveAction(savedAction);
+      clearPendingActionProposals();
       setManualActionOpen(false);
       setManualActionNewStep(false);
     } catch (e) {
@@ -600,9 +758,109 @@ export default function ProjectRoadmap({
           {currentStep ? (
             <>
               <Text style={styles.heading}>Prochaine action pour {currentStep.name}</Text>
-              {nextActionAssistantMessage ? <Text>{nextActionAssistantMessage}</Text> : null}
-              {nextActionProposal ? (
+              {currentDecomposition ? (
+                <View>
+                  {currentDecomposition.assistantMessage ? (
+                    <Text>{currentDecomposition.assistantMessage}</Text>
+                  ) : null}
+                  <Text>Actions plus petites proposées pour {currentStep.name}</Text>
+                  {currentDecomposition.actions.map((item, index) => {
+                    const isSelected = selectedDecomposedIndex === index;
+                    return (
+                      <View key={`decomposed-${index}`} style={styles.step}>
+                        <Pressable
+                          accessibilityLabel={`Choisir l’action proposée ${index + 1} : ${item.title}`}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: isSelected }}
+                          disabled={nextActionSaving}
+                          onPress={() => selectDecomposedAction(index)}
+                        >
+                          <Text style={styles.title}>
+                            {isSelected ? '✓ ' : ''}{item.title}
+                          </Text>
+                        </Pressable>
+                        {isSelected && editingDecomposedAction ? (
+                          <>
+                            <TextInput
+                              accessibilityLabel="Titre de l’action proposée"
+                              onChangeText={setDecomposedActionTitle}
+                              placeholder="Titre"
+                              style={styles.input}
+                              value={decomposedActionTitle}
+                            />
+                            <TextInput
+                              accessibilityLabel="Description de l’action proposée (facultative)"
+                              multiline
+                              onChangeText={setDecomposedActionDescription}
+                              placeholder="Description (facultative)"
+                              style={[styles.input, styles.multiline]}
+                              value={decomposedActionDescription}
+                            />
+                          </>
+                        ) : item.description ? (
+                          <Text>{item.description}</Text>
+                        ) : null}
+                        <Text>{item.completion_criteria}</Text>
+                        {item.estimated_duration_minutes !== undefined ? (
+                          <Text>Durée estimée : {item.estimated_duration_minutes} min</Text>
+                        ) : null}
+                        {isSelected ? (
+                          <>
+                            {editingDecomposedAction ? (
+                              <Pressable
+                                accessibilityRole="button"
+                                disabled={nextActionSaving}
+                                onPress={cancelDecomposedActionEdit}
+                              >
+                                <Text>Annuler la modification</Text>
+                              </Pressable>
+                            ) : (
+                              <Pressable
+                                accessibilityRole="button"
+                                disabled={nextActionSaving}
+                                onPress={editDecomposedAction}
+                              >
+                                <Text>Modifier la proposition</Text>
+                              </Pressable>
+                            )}
+                            <Pressable
+                              accessibilityRole="button"
+                              disabled={nextActionSaving}
+                              onPress={() => void confirmDecomposedAction()}
+                            >
+                              <Text>{nextActionSaving ? 'Enregistrement…' : 'Confirmer la prochaine action'}</Text>
+                            </Pressable>
+                            <Pressable
+                              accessibilityRole="button"
+                              disabled={nextActionSaving}
+                              onPress={() => void decomposeCurrentAction()}
+                            >
+                              <Text>{nextActionSaving ? 'Décomposition…' : 'Décomposer davantage'}</Text>
+                            </Pressable>
+                          </>
+                        ) : null}
+                      </View>
+                    );
+                  })}
+                  <TextInput
+                    accessibilityLabel="Précision facultative pour décomposer"
+                    maxLength={4_000}
+                    onChangeText={setDecomposeMessage}
+                    placeholder="Précision facultative pour décomposer"
+                    style={styles.input}
+                    value={decomposeMessage}
+                  />
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={nextActionSaving}
+                    onPress={cancelDecomposition}
+                  >
+                    <Text>Annuler la décomposition</Text>
+                  </Pressable>
+                </View>
+              ) : nextActionProposal ? (
                 <View style={styles.step}>
+                  {nextActionAssistantMessage ? <Text>{nextActionAssistantMessage}</Text> : null}
                   {editingNextAction ? (
                     <>
                       <TextInput
@@ -655,6 +913,13 @@ export default function ProjectRoadmap({
                   >
                     <Text>{nextActionSaving ? 'Enregistrement…' : 'Confirmer la prochaine action'}</Text>
                   </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={nextActionSaving}
+                    onPress={() => void decomposeCurrentAction()}
+                  >
+                    <Text>{nextActionSaving ? 'Décomposition…' : 'Décomposer davantage'}</Text>
+                  </Pressable>
                   <TextInput
                     accessibilityLabel="Raison du refus (facultative)"
                     maxLength={1_200}
@@ -673,6 +938,7 @@ export default function ProjectRoadmap({
                 </View>
               ) : (
                 <>
+                  {nextActionAssistantMessage ? <Text>{nextActionAssistantMessage}</Text> : null}
                   <TextInput
                     accessibilityLabel="Précision facultative pour la prochaine action"
                     maxLength={4_000}
