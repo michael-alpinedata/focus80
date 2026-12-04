@@ -215,6 +215,7 @@ test('missing and invalid authentication are rejected before parsing or provider
   for (const route of [
     '/functions/v1/ai-gateway/project-intake',
     '/functions/v1/ai-gateway/replace-action',
+    '/functions/v1/ai-gateway/decompose-action',
   ]) {
     const missing = await handler(
       new Request(`https://example.test${route}`, {
@@ -962,6 +963,264 @@ test('next-action provider output exposes only valid proposal fields', async () 
   }
 });
 
+test('decompose-action route validates context, hides IDs from Groq, and uses 800-token ceiling', async () => {
+  const projectId = '123e4567-e89b-12d3-a456-426614174000';
+  const stepId = '123e4567-e89b-12d3-a456-426614174001';
+  const decomposeResult = {
+    assistant_message: 'Voici trois actions plus faciles à commencer.',
+    proposal: {
+      actions: [
+        {
+          title: 'Lister 3 idées',
+          description: '',
+          completion_criteria: 'Trois idées sont notées.',
+          estimated_duration_minutes: 10,
+        },
+        {
+          title: 'Choisir la plus simple',
+          description: 'Sélectionner celle qui demande le moins d’effort.',
+          completion_criteria: 'Une idée est retenue pour commencer.',
+        },
+      ],
+    },
+  };
+  const { calls, contextCalls, send, state } = setup({
+    provider: async (_url, options) => {
+      calls.push({ url: _url, options });
+      return Response.json({
+        choices: [{ message: { content: JSON.stringify(decomposeResult) } }],
+      });
+    },
+  });
+  const requestBody = {
+    input: {
+      project_id: projectId,
+      step_id: stepId,
+      action: {
+        title: 'Rédiger le plan initial',
+        description: 'Inclure les points principaux.',
+        completion_criteria: 'Un plan court permet de démarrer.',
+        estimated_duration_minutes: 25,
+      },
+      message: 'Rends la première étape très facile.',
+    },
+  };
+  const response = await send(
+    requestBody,
+    {},
+    '/functions/v1/ai-gateway/decompose-action',
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    operation: 'decompose_action',
+    result: decomposeResult,
+  });
+  assert.deepEqual(contextCalls, [['user-access-token', projectId, stepId]]);
+  assert.equal(calls.length, 1);
+  const providerBody = JSON.parse(calls[0].options.body);
+  assert.equal(providerBody.model, 'openai/gpt-oss-20b');
+  assert.equal(providerBody.max_completion_tokens, 800);
+  assert.deepEqual(providerBody.response_format, { type: 'json_object' });
+  const prompt = providerBody.messages[1].content;
+  assert.match(prompt, /Créer un portfolio/);
+  assert.match(prompt, /Préparer une première version/);
+  assert.match(prompt, /Rédiger le plan initial/);
+  assert.match(prompt, /Rends la première étape très facile/);
+  for (const privateValue of [projectId, stepId, 'user-1', 'decompose_action']) {
+    assert.equal(JSON.stringify(providerBody).includes(privateValue), false);
+  }
+
+  // Same user gets cached response; second user triggers a new provider call.
+  await send(requestBody, {}, '/functions/v1/ai-gateway/decompose-action');
+  assert.equal(calls.length, 1);
+  state.userId = 'user-2';
+  await send(requestBody, {}, '/functions/v1/ai-gateway/decompose-action');
+  assert.equal(calls.length, 2);
+});
+
+test('decompose-action rejects invalid input, forbidden fields, and invalid or active contexts before provider use', async () => {
+  const { calls, contextCalls, send, state } = setup();
+  const validAction = {
+    title: 'Rédiger le plan initial',
+    description: '',
+    completion_criteria: 'Un plan court est prêt.',
+    estimated_duration_minutes: 20,
+  };
+  const validInput = {
+    project_id: '123e4567-e89b-12d3-a456-426614174000',
+    step_id: '123e4567-e89b-12d3-a456-426614174001',
+    action: validAction,
+  };
+  const invalidPayloads = [
+    {},
+    { input: { ...validInput, project_id: 'not-a-uuid' } },
+    { input: { ...validInput, step_id: 'not-a-uuid' } },
+    { input: { project_id: validInput.project_id, step_id: validInput.step_id } },
+    { input: { ...validInput, action: { ...validAction, title: ' ' } } },
+    { input: { ...validInput, action: { ...validAction, title: 'x'.repeat(301) } } },
+    { input: { ...validInput, action: { ...validAction, description: 'x'.repeat(1_201) } } },
+    { input: { ...validInput, action: { ...validAction, description: null } } },
+    { input: { ...validInput, action: { ...validAction, completion_criteria: ' ' } } },
+    { input: { ...validInput, action: { ...validAction, completion_criteria: 'x'.repeat(1_201) } } },
+    { input: { ...validInput, action: { ...validAction, estimated_duration_minutes: 0 } } },
+    { input: { ...validInput, action: { ...validAction, estimated_duration_minutes: 1.5 } } },
+    { input: { ...validInput, action: { ...validAction, estimated_duration_minutes: null } } },
+    { input: { ...validInput, action: { ...validAction, weight: 1 } } },
+    { input: { ...validInput, action: { ...validAction, status: 'Active' } } },
+    { input: { ...validInput, action: { ...validAction, position: 0 } } },
+    { input: { ...validInput, action: { ...validAction, id: 'db-id' } } },
+    { input: { ...validInput, message: 'x'.repeat(4_001) } },
+    { input: { ...validInput, history: [] } },
+    { input: { ...validInput, operation: 'decompose_action' } },
+    { input: { ...validInput, prompt: 'forbidden' } },
+    { input: { ...validInput, model: 'forbidden' } },
+    { input: { ...validInput, provider: 'forbidden' } },
+    { input: { ...validInput, budget: 800 } },
+    { input: { ...validInput, user_id: 'user-1' } },
+    { input: validInput, operation: 'decompose_action' },
+    { input: validInput, extra: true },
+  ];
+  for (const body of invalidPayloads) {
+    const response = await send(body, {}, '/functions/v1/ai-gateway/decompose-action');
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).error.code, 'invalid_request');
+  }
+  assert.equal(contextCalls.length, 0);
+  assert.equal(calls.length, 0);
+
+  state.contextResult = { status: 'invalid_context' };
+  const invalidContext = await send(
+    { input: { ...validInput, message: '' } },
+    {},
+    '/functions/v1/ai-gateway/decompose-action',
+  );
+  assert.equal(invalidContext.status, 404);
+  assert.equal((await invalidContext.json()).error.code, 'invalid_context');
+  assert.equal(calls.length, 0);
+
+  state.contextResult = { status: 'active_action_exists' };
+  const activeResponse = await send(
+    { input: validInput },
+    {},
+    '/functions/v1/ai-gateway/decompose-action',
+  );
+  assert.equal(activeResponse.status, 409);
+  assert.equal((await activeResponse.json()).error.code, 'active_action_exists');
+  assert.equal(calls.length, 0);
+});
+
+test('decompose-action provider output enforces 2 to 4 actions and strict fields', async () => {
+  const validAction = {
+    title: 'Action 1',
+    description: '',
+    completion_criteria: 'Critère 1',
+  };
+  const validRequestBody = {
+    input: {
+      project_id: '123e4567-e89b-12d3-a456-426614174000',
+      step_id: '123e4567-e89b-12d3-a456-426614174001',
+      action: validAction,
+    },
+  };
+
+  // null proposal and 4 actions are both valid
+  for (const validResult of [
+    { assistant_message: 'Aucune décomposition utile.', proposal: null },
+    {
+      assistant_message: 'Quatre sous-actions.',
+      proposal: {
+        actions: [1, 2, 3, 4].map((n) => ({
+          title: `Sous-action ${n}`,
+          description: '',
+          completion_criteria: `Critère ${n}`,
+          estimated_duration_minutes: 5 * n,
+        })),
+      },
+    },
+  ]) {
+    const okGateway = setup({
+      provider: async () => Response.json({
+        choices: [{ message: { content: JSON.stringify(validResult) } }],
+      }),
+    });
+    const okResponse = await okGateway.send(
+      validRequestBody,
+      {},
+      '/functions/v1/ai-gateway/decompose-action',
+    );
+    assert.equal(okResponse.status, 200);
+    assert.deepEqual(await okResponse.json(), {
+      operation: 'decompose_action',
+      result: validResult,
+    });
+  }
+
+  const invalidResults = [
+    { assistant_message: ' ', proposal: null },
+    { assistant_message: 'Vide', proposal: { actions: [] } },
+    { assistant_message: 'Une seule', proposal: { actions: [validAction] } },
+    {
+      assistant_message: 'Trop',
+      proposal: {
+        actions: [1, 2, 3, 4, 5].map((n) => ({
+          ...validAction,
+          title: `Action ${n}`,
+        })),
+      },
+    },
+    {
+      assistant_message: 'Champ interdit',
+      proposal: {
+        actions: [validAction, { ...validAction, weight: 1 }],
+      },
+    },
+    {
+      assistant_message: 'Statut interdit',
+      proposal: {
+        actions: [validAction, { ...validAction, status: 'Active' }],
+      },
+    },
+    {
+      assistant_message: 'Position interdite',
+      proposal: {
+        actions: [validAction, { ...validAction, position: 0 }],
+      },
+    },
+    {
+      assistant_message: 'ID interdit',
+      proposal: {
+        actions: [validAction, { ...validAction, id: 'db-id' }],
+      },
+    },
+    {
+      assistant_message: 'Titre vide',
+      proposal: {
+        actions: [validAction, { ...validAction, title: ' ' }],
+      },
+    },
+    {
+      assistant_message: 'Durée invalide',
+      proposal: {
+        actions: [validAction, { ...validAction, estimated_duration_minutes: 0 }],
+      },
+    },
+  ];
+  for (const result of invalidResults) {
+    const malformed = setup({
+      provider: async () => Response.json({
+        choices: [{ message: { content: JSON.stringify(result) } }],
+      }),
+    });
+    const response = await malformed.send(
+      validRequestBody,
+      {},
+      '/functions/v1/ai-gateway/decompose-action',
+    );
+    assert.equal(response.status, 502);
+    assert.equal((await response.json()).error.code, 'provider_error');
+  }
+});
+
 test('unknown paths and suffixes are rejected before authentication or provider use', async () => {
   let authenticationCalls = 0;
   const { calls, send } = setup({
@@ -977,6 +1236,7 @@ test('unknown paths and suffixes are rejected before authentication or provider 
     '/functions/v1/ai-gateway/roadmap-proposal/extra',
     '/functions/v1/ai-gateway/next-action/extra',
     '/functions/v1/ai-gateway/replace-action/extra',
+    '/functions/v1/ai-gateway/decompose-action/extra',
     '/other/project-intake',
   ]) {
     const response = await send(validRequest, {}, route);
