@@ -110,6 +110,7 @@ function renderScreen({ projects = [], intakeResult = null } = {}) {
     './ProjectCyclesPanel': { default: 'ProjectCyclesPanel' },
     './ProjectHistoryPanel': { default: 'ProjectHistoryPanel' },
     './ProjectRoadmap': { default: 'ProjectRoadmap' },
+    './VoiceAssistantBar': { default: 'VoiceAssistantBar' },
     'react/jsx-runtime': {
       jsx: (type, props, key) => ({ type, props: { ...props, key } }),
       jsxs: (type, props, key) => ({ type, props: { ...props, key } }),

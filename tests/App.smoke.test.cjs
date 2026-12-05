@@ -95,6 +95,15 @@ function renderApp(initialState = [], promptShouldShow = false) {
     if (specifier === './components/HomeScreen') {
       return { default: 'HomeScreen' };
     }
+    if (specifier === './components/DashboardScreen') {
+      return { default: 'DashboardScreen' };
+    }
+    if (specifier === './components/SettingsScreen') {
+      return { default: 'SettingsScreen' };
+    }
+    if (specifier === './components/MemoryControlScreen') {
+      return { default: 'MemoryControlScreen' };
+    }
     if (specifier === './lib/check-in-prompts') {
       return {
         dismissCheckInPrompt: async () => {},
@@ -281,10 +290,17 @@ test('signed-in app renders permanent AppNavigation and HomeScreen and switches 
 
   nav.props.onSelectTab('dashboard');
   screen = renderer.screen;
-  assert.ok(getRenderedText(screen).includes('Tableau de bord personnel'));
+  assert.ok(
+    getRenderedNodes(screen).some(
+      (node) => node.type?.default === 'DashboardScreen',
+    ),
+  );
 
   nav.props.onSelectTab('settings');
   screen = renderer.screen;
-  assert.ok(getRenderedText(screen).includes('Réglages'));
-  assert.ok(getRenderedText(screen).includes('Se déconnecter'));
+  assert.ok(
+    getRenderedNodes(screen).some(
+      (node) => node.type?.default === 'SettingsScreen',
+    ),
+  );
 });

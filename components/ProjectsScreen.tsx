@@ -40,6 +40,7 @@ import { loadProjectSteps } from '../lib/project-steps';
 import ProjectCyclesPanel from './ProjectCyclesPanel';
 import ProjectHistoryPanel from './ProjectHistoryPanel';
 import ProjectRoadmap from './ProjectRoadmap';
+import VoiceAssistantBar from './VoiceAssistantBar';
 
 interface Props {
   client: Pick<SupabaseClient, 'from' | 'rpc' | 'functions'>;
@@ -658,6 +659,10 @@ export default function ProjectsScreen({
             style={[s.input, s.multiline]}
             value={intakeAnswer}
           />
+          <VoiceAssistantBar
+            assistantText={assistantMessage}
+            onDictatedText={(text) => setIntakeAnswer(text)}
+          />
           {error ? (
             <Text accessibilityLiveRegion="polite" style={s.error}>
               {error}
@@ -693,6 +698,9 @@ export default function ProjectsScreen({
             placeholder="Qu’aimeriez-vous accomplir ?"
             style={[s.input, s.multiline]}
             value={description}
+          />
+          <VoiceAssistantBar
+            onDictatedText={(text) => setDescription(text)}
           />
           {error ? (
             <Text accessibilityLiveRegion="polite" style={s.error}>
