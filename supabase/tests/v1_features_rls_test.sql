@@ -20,7 +20,7 @@ where user_id = 'aaaaaaaa-1111-4111-8111-111111111111' and name = 'Professionnel
 insert into public.projects (id, title, type, life_domain_id)
 select 'cccccccc-2222-4222-8222-222222222222', 'Projet Beta', 'Continu', id
 from public.life_domains
-where user_id = 'aaaaaaaa-1111-4111-8111-111111111111' and name = 'Santé';
+where user_id = 'aaaaaaaa-1111-4111-8111-111111111111' and name = 'Santé & Bien-être';
 
 -- Simulate older last_activity_at (#83)
 update public.projects
