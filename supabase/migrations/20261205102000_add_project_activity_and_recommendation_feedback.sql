@@ -8,7 +8,7 @@ set last_activity_at = coalesce(
     from (
       select p.updated_at as activity_at
       union all
-      select max(s.updated_at) from public.project_steps s where s.project_id = p.id
+      select max(s.created_at) from public.project_steps s where s.project_id = p.id
       union all
       select max(a.updated_at) from public.project_actions a where a.project_id = p.id
       union all
