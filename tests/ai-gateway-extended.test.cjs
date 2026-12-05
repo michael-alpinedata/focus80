@@ -631,3 +631,36 @@ test('hosted Edge Runtime paths without /functions/v1 prefix pass CORS preflight
   );
   assert.equal(badSuffix.status, 404);
 });
+
+test('Groq requests set reasoning_effort low and tolerate fenced JSON and empty optional fields', async () => {
+  const { gateway, groqRequests } = createGatewayFixture({
+    providerContent: () =>
+      '```json\n' +
+      JSON.stringify({
+        assistant_message: 'Voici votre parcours.',
+        proposal: {
+          steps: [
+            { name: 'Étape 1', milestone_date: '' },
+            { name: 'Étape 2', description: null },
+          ],
+        },
+      }) +
+      '\n```',
+  });
+
+  const res = await gateway(
+    makeRequest('ai-gateway/roadmap-proposal', {
+      input: {
+        project_id: PROJECT_ID,
+        message: 'Propose un parcours.',
+      },
+    }),
+  );
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.deepEqual(body.result.proposal.steps, [
+    { name: 'Étape 1', description: '', milestone_date: null },
+    { name: 'Étape 2', description: '', milestone_date: null },
+  ]);
+  assert.equal(groqRequests[0].reasoning_effort, 'low');
+});
