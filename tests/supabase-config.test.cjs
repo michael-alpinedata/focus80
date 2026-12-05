@@ -17,6 +17,7 @@ function loadSupabase(
   env,
   createClient = () => ({ initialized: true }),
   authStorage = { getItem() {}, setItem() {}, removeItem() {} },
+  runtimeEnv = undefined,
 ) {
   const module = { exports: {} };
   const mockRequire = (specifier) => {
@@ -28,8 +29,14 @@ function loadSupabase(
     }
     return require(specifier);
   };
-  const previous = process.env;
+  const previousEnv = process.env;
+  const previousRuntime = globalThis.__FOCUS80_ENV__;
   process.env = env;
+  if (runtimeEnv !== undefined) {
+    globalThis.__FOCUS80_ENV__ = runtimeEnv;
+  } else {
+    delete globalThis.__FOCUS80_ENV__;
+  }
 
   try {
     new Function('require', 'module', 'exports', 'process', outputText)(
@@ -39,7 +46,12 @@ function loadSupabase(
       { env },
     );
   } finally {
-    process.env = previous;
+    process.env = previousEnv;
+    if (previousRuntime !== undefined) {
+      globalThis.__FOCUS80_ENV__ = previousRuntime;
+    } else {
+      delete globalThis.__FOCUS80_ENV__;
+    }
   }
 
   return module.exports;
@@ -91,4 +103,26 @@ test('the public Supabase URL and anon key initialize the client', () => {
     detectSessionInUrl: false,
   });
   assert.deepEqual(exports.supabase, { initialized: true });
+});
+
+test('container runtime config overrides build-time env vars safely', () => {
+  let received;
+  loadSupabase(
+    {
+      EXPO_PUBLIC_SUPABASE_URL: 'https://dev-baked.supabase.co',
+      EXPO_PUBLIC_SUPABASE_ANON_KEY: 'dev-baked-key',
+    },
+    (url, key) => {
+      received = { url, key };
+      return { initialized: true };
+    },
+    undefined,
+    {
+      EXPO_PUBLIC_SUPABASE_URL: 'https://prod-runtime.supabase.co',
+      EXPO_PUBLIC_SUPABASE_ANON_KEY: 'prod-runtime-key',
+    },
+  );
+
+  assert.equal(received.url, 'https://prod-runtime.supabase.co');
+  assert.equal(received.key, 'prod-runtime-key');
 });
