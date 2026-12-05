@@ -60,6 +60,18 @@ Confirm your linked Supabase project ref (`gmsyrbxpgjvayuwdbcqt` for `focus80-de
    npx supabase functions deploy ai-gateway
    ```
 
+### Deploying Web via Docker & Google Cloud Run (Dev & Prod)
+
+The root `Dockerfile` exports a single immutable Nginx image serving the Expo Web bundle without baking Supabase environment values into the JS bundle. At container startup, `docker/docker-entrypoint.sh` generates `/env-config.js` from `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` (read by `lib/supabase.ts` at runtime), so the **exact same image digest** can run against `focus80-dev` in dev and `focus80` in prod.
+
+`.github/workflows/docker-cd.yml` automates:
+1. Building & smoke-testing the container on `ubuntu-latest` and pushing `ghcr.io/<owner>/focus80-web:sha-<commit>` on `main`.
+2. Copying the exact SHA image to Google Artifact Registry (`${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/focus80/focus80-web`) and deploying to Cloud Run `focus80-dev` (automatic on `main` when GCP vars are configured) or promoting the same tested SHA tag to `focus80-prod` via `workflow_dispatch`.
+
+Required GitHub repository variables/secrets for Cloud Run deployment:
+- **Variables**: `GCP_PROJECT_ID`, `GCP_REGION` (e.g. `europe-west1`), `GCP_WIF_PROVIDER`, `GCP_SERVICE_ACCOUNT`, `DEV_SUPABASE_URL`, `PROD_SUPABASE_URL`
+- **Secrets**: `DEV_SUPABASE_ANON_KEY`, `PROD_SUPABASE_ANON_KEY`
+
 ### Commands
 
 - `npm install` installs dependencies.

@@ -1,0 +1,185 @@
+name: Docker Build & Cloud Run CD
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'docker/**'
+      - 'lib/supabase.ts'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/docker-cd.yml'
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Target Cloud Run environment'
+        required: true
+        type: choice
+        default: 'dev'
+        options:
+          - dev
+          - prod
+      image_tag:
+        description: 'Existing image tag (e.g. sha-<commit>) to promote without rebuilding'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+
+env:
+  GHCR_IMAGE: ghcr.io/${{ github.repository_owner }}/focus80-web
+
+jobs:
+  build-web-image:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'dev' }}
+    runs-on: ubuntu-latest
+    outputs:
+      image_tag: sha-${{ github.sha }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies and run tests
+        run: |
+          npm ci
+          npm test
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build immutable Web Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          push: false
+          tags: |
+            ${{ env.GHCR_IMAGE }}:sha-${{ github.sha }}
+            ${{ env.GHCR_IMAGE }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke-test container runtime env injection
+        run: |
+          docker run -d --name focus80-smoke -p 18080:8080 \
+            -e EXPO_PUBLIC_SUPABASE_URL="https://smoke-test.supabase.co" \
+            -e EXPO_PUBLIC_SUPABASE_ANON_KEY="smoke-anon-key" \
+            ${{ env.GHCR_IMAGE }}:sha-${{ github.sha }}
+          trap 'docker rm -f focus80-smoke >/dev/null 2>&1 || true' EXIT
+          sleep 2
+          curl -fsS http://127.0.0.1:18080/ | grep -q '/env-config.js'
+          curl -fsS http://127.0.0.1:18080/env-config.js | grep -q 'https://smoke-test.supabase.co'
+
+      - name: Log in to GitHub Container Registry
+        if: ${{ github.event_name != 'pull_request' }}
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push verified image to GHCR on main
+        if: ${{ github.event_name != 'pull_request' }}
+        run: |
+          docker push "${{ env.GHCR_IMAGE }}:sha-${{ github.sha }}"
+          docker push "${{ env.GHCR_IMAGE }}:latest"
+
+  deploy-dev:
+    needs: build-web-image
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' ||
+       (github.event_name == 'workflow_dispatch' && inputs.target == 'dev')) &&
+      vars.GCP_PROJECT_ID != '' &&
+      vars.GCP_WIF_PROVIDER != '' &&
+      vars.GCP_SERVICE_ACCOUNT != '' &&
+      vars.DEV_SUPABASE_URL != ''
+    runs-on: ubuntu-latest
+    environment: development
+    steps:
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Log in to GHCR and push exact image digest to Artifact Registry
+        run: |
+          REGION="${{ vars.GCP_REGION || 'europe-west1' }}"
+          AR_IMAGE="${REGION}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/focus80/focus80-web:sha-${{ github.sha }}"
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+          docker pull "${{ env.GHCR_IMAGE }}:sha-${{ github.sha }}"
+          docker tag "${{ env.GHCR_IMAGE }}:sha-${{ github.sha }}" "${AR_IMAGE}"
+          docker push "${AR_IMAGE}"
+
+      - name: Deploy to Google Cloud Run (focus80-dev)
+        run: |
+          REGION="${{ vars.GCP_REGION || 'europe-west1' }}"
+          AR_IMAGE="${REGION}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/focus80/focus80-web:sha-${{ github.sha }}"
+          gcloud run deploy focus80-dev \
+            --image "${AR_IMAGE}" \
+            --region "${REGION}" \
+            --platform managed \
+            --allow-unauthenticated \
+            --port 8080 \
+            --set-env-vars "EXPO_PUBLIC_SUPABASE_URL=${{ vars.DEV_SUPABASE_URL }},EXPO_PUBLIC_SUPABASE_ANON_KEY=${{ secrets.DEV_SUPABASE_ANON_KEY }}"
+
+  promote-prod:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      inputs.target == 'prod' &&
+      vars.GCP_PROJECT_ID != '' &&
+      vars.GCP_WIF_PROVIDER != '' &&
+      vars.GCP_SERVICE_ACCOUNT != '' &&
+      vars.PROD_SUPABASE_URL != ''
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Ensure promoted image is present in Artifact Registry (no rebuild)
+        run: |
+          REGION="${{ vars.GCP_REGION || 'europe-west1' }}"
+          TAG="${{ inputs.image_tag || format('sha-{0}', github.sha) }}"
+          AR_IMAGE="${REGION}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/focus80/focus80-web:${TAG}"
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+          docker pull "${{ env.GHCR_IMAGE }}:${TAG}"
+          docker tag "${{ env.GHCR_IMAGE }}:${TAG}" "${AR_IMAGE}"
+          docker push "${AR_IMAGE}"
+
+      - name: Deploy exact promoted image to Google Cloud Run (focus80-prod)
+        run: |
+          REGION="${{ vars.GCP_REGION || 'europe-west1' }}"
+          TAG="${{ inputs.image_tag || format('sha-{0}', github.sha) }}"
+          AR_IMAGE="${REGION}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/focus80/focus80-web:${TAG}"
+          gcloud run deploy focus80-prod \
+            --image "${AR_IMAGE}" \
+            --region "${REGION}" \
+            --platform managed \
+            --allow-unauthenticated \
+            --port 8080 \
+            --set-env-vars "EXPO_PUBLIC_SUPABASE_URL=${{ vars.PROD_SUPABASE_URL }},EXPO_PUBLIC_SUPABASE_ANON_KEY=${{ secrets.PROD_SUPABASE_ANON_KEY }}"
