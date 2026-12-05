@@ -9,13 +9,25 @@ and is tested by Node's `node --test` harness. `supabase/config.toml` enables
 JWT verification for this function. The handler also validates the bearer
 token with Supabase Auth before it considers a provider request.
 
-The server maps exactly five routes to internal operation identities:
-`POST /functions/v1/ai-gateway/project-intake` maps to `project_intake`,
-`POST /functions/v1/ai-gateway/roadmap-proposal` maps to `roadmap_proposal`,
-`POST /functions/v1/ai-gateway/next-action` maps to `next_action`,
-`POST /functions/v1/ai-gateway/replace-action` maps to `replace_action`, and
-`POST /functions/v1/ai-gateway/decompose-action` maps to `decompose_action`. Every
-other path or suffix is rejected before authentication. Operation identity is
+The server maps exactly seventeen routes to server-fixed internal operation identities:
+`POST /functions/v1/ai-gateway/project-intake` (`project_intake`),
+`POST /functions/v1/ai-gateway/roadmap-proposal` (`roadmap_proposal`),
+`POST /functions/v1/ai-gateway/next-action` (`next_action`),
+`POST /functions/v1/ai-gateway/replace-action` (`replace_action`),
+`POST /functions/v1/ai-gateway/decompose-action` (`decompose_action`),
+`POST /functions/v1/ai-gateway/review-idea` (`review_idea`),
+`POST /functions/v1/ai-gateway/reexamine-idea` (`reexamine_idea`),
+`POST /functions/v1/ai-gateway/timer-review` (`timer_review`),
+`POST /functions/v1/ai-gateway/session-unblock` (`session_unblock`),
+`POST /functions/v1/ai-gateway/project-recommendation` (`project_recommendation`),
+`POST /functions/v1/ai-gateway/energy-adaptation` (`energy_adaptation`),
+`POST /functions/v1/ai-gateway/deadline-proposal` (`deadline_proposal`),
+`POST /functions/v1/ai-gateway/rest-reschedule` (`rest_reschedule`),
+`POST /functions/v1/ai-gateway/roadmap-revision` (`roadmap_revision`),
+`POST /functions/v1/ai-gateway/project-reprise` (`project_reprise`),
+`POST /functions/v1/ai-gateway/project-closure-review` (`project_closure_review`), and
+`POST /functions/v1/ai-gateway/periodic-insights` (`periodic_insights`).
+Every other path or suffix is rejected before authentication. Operation identity is
 derived from the route and is never accepted from the client.
 
 The `project_intake` request contract remains:
@@ -211,6 +223,87 @@ operation uses `max_completion_tokens = 800`, per-user caching, and the shared
 isolate throttles. The gateway never persists proposed actions; the client
 persists at most one explicitly confirmed action on the same `project_id` and
 `step_id`.
+
+### Derived V1 AI operations (Issues #19, #22, #25, #27, #32–#38, #40)
+
+All derived routes inherit strict payload validation (unknown/extra fields,
+`operation`, `prompt`, `model`, `provider`, or `budget` rejected with `400
+invalid_request` before context lookup or provider calls), JWT + RLS session
+scoping, bounded context extraction without forwarding database UUIDs or other
+users' rows to Groq, zero automatic persistence in the gateway, explicit
+per-operation `max_completion_tokens` ceilings (`650` or `800`), per-user cache
+keys, and shared isolate rate safeguards:
+
+- `POST /functions/v1/ai-gateway/review-idea` (`review_idea`, #19) and
+  `POST /functions/v1/ai-gateway/reexamine-idea` (`reexamine_idea`, #40):
+  - Input: `{ "input": { "project_id": UUID, "idea_id": UUID, "message"?: string (<= 4000) } }`
+  - RLS checks: active project owned by caller; idea belongs to `project_id` with
+    status `'En attente'` (`review_idea`) or `'Mise de côté'` (`reexamine_idea`);
+    non-completed steps loaded cleanly. Server resolves any returned
+    `target_step_name` back to `target_step_id` without exposing UUIDs to Groq.
+  - Result: `{ "assistant_message": string, "recommendation": { "decision": "existing_step" | "new_step" | "sideline", "reason": string, "target_step_id"?: UUID | null, "target_step_name"?: string | null, "new_step"?: { "name": string, "description": string } | null } }`. (`max_completion_tokens = 650`)
+
+- `POST /functions/v1/ai-gateway/timer-review` (`timer_review`, #36):
+  - Input: `{ "input": { "project_id": UUID, "action_id": UUID, "substeps": Array<{ "title": string (<= 200), "completed": boolean }> (<= 30), "note"?: string (<= 1200) } }`
+  - RLS checks: active project and matching `Active` action owned by caller.
+  - Result: `{ "assistant_message": string, "recommendation": "Terminer à 80 %" | "Continuer" | "Reporter" }`. Never auto-completes or postpones. (`max_completion_tokens = 650`)
+
+- `POST /functions/v1/ai-gateway/session-unblock` (`session_unblock`, #37):
+  - Input: `{ "input": { "project_id": UUID, "step_id": UUID, "message": string (1..4000), "history"?: IntakeMessage[], "substeps"?: Array<{ "title": string (<= 200), "completed": boolean }> (<= 30) } }`
+  - RLS checks: active project, sole `En cours` step, and `Active` action owned by caller.
+  - Result: `{ "assistant_message": string, "quick_choices"?: string[], "proposed_substeps"?: string[], "proposed_action_adaptation"?: ActionProposal | null }`. (`max_completion_tokens = 650`)
+
+- `POST /functions/v1/ai-gateway/project-recommendation` (`project_recommendation`, #22):
+  - Input: `{ "input": { "local_date"?: "YYYY-MM-DD" } }`
+  - RLS checks: caller's `Actif` projects only (returns `recommendation: null`
+    without provider call if none), `importance` (`Secondaire` | `Important` |
+    `Prioritaire` or neutral), optional `deadline`, `last_activity_at` (#83),
+    project progress, today's `energy_check_ins` only (never another day's check-in),
+    and `project_recommendation_feedback` (#84: 24h punctual cooldown, 3+ in 14d
+    pattern, never permanent exclusion). Groq receives anonymized candidate indices
+    and available factors only; server resolves `project_id`, `project_title`, and
+    `domain_name`.
+  - Result: `{ "assistant_message": string, "recommendation": { "project_id": UUID, "project_title": string, "domain_name": string | null, "justification": string, "used_factors": string[] } | null }`. (`max_completion_tokens = 650`)
+
+- `POST /functions/v1/ai-gateway/energy-adaptation` (`energy_adaptation`, #38):
+  - Input: `{ "input": { "local_date"?: "YYYY-MM-DD" } }`
+  - RLS checks: today's `energy_check_ins` for caller + `Actif` projects. If no
+    check-in exists for today, returns `adaptation: null` without calling Groq.
+  - Result: `{ "assistant_message": string, "adaptation": { "level": "normal" | "action très légère" | "repos complet", "workload_summary": string, "action_nature": "simple/mécanique" | "exigeante" | "repos", "recommended_duration_minutes": number | null, "justification": string } | null }`. (`max_completion_tokens = 650`)
+
+- `POST /functions/v1/ai-gateway/deadline-proposal` (`deadline_proposal`, #32):
+  - Input: `{ "input": { "project_id": UUID, "message"?: string (<= 4000) } }`
+  - RLS checks: active project and non-completed steps owned by caller.
+  - Result: `{ "assistant_message": string, "proposal": { "deadline": "YYYY-MM-DD" | null, "step_milestones": Array<{ "step_name": string, "milestone_date": "YYYY-MM-DD" | null }> } | null }`. (`max_completion_tokens = 800`)
+
+- `POST /functions/v1/ai-gateway/rest-reschedule` (`rest_reschedule`, #33):
+  - Input: `{ "input": { "rest_date": "YYYY-MM-DD" } }`
+  - RLS checks: caller's `Actif` projects with at least one `deadline` or
+    non-completed dated `milestone_date` (undated projects and `Terminée` steps
+    are excluded). Returns empty `changes: []` without provider call if none apply.
+  - Result: `{ "assistant_message": string, "changes": RestRescheduleItem[] }`. (`max_completion_tokens = 800`)
+
+- `POST /functions/v1/ai-gateway/roadmap-revision` (`roadmap_revision`, #34):
+  - Input: `{ "input": { "project_id": UUID, "message": string (1..4000), "history"?: IntakeMessage[] } }`
+  - RLS checks: active project and steps owned by caller; protects `Terminée`
+    steps and steps linked to persisted actions from removal.
+  - Result: `{ "assistant_message": string, "proposal": { "steps": Array<{ "action": "keep" | "update" | "add", "target_step_name"?: string | null, "name": string, "description": string, "milestone_date": "YYYY-MM-DD" | null }> } | null }`. (`max_completion_tokens = 800`)
+
+- `POST /functions/v1/ai-gateway/project-reprise` (`project_reprise`, #35):
+  - Input: `{ "input": { "project_id": UUID, "message"?: string (<= 4000), "history"?: IntakeMessage[] } }`
+  - RLS checks: active project, steps, and optional active action owned by caller.
+  - Result: `{ "assistant_message": string, "question": string | null, "quick_choices": string[], "suggested_action": ActionProposal | null }`. (`max_completion_tokens = 650`)
+
+- `POST /functions/v1/ai-gateway/project-closure-review` (`project_closure_review`, #27):
+  - Input: `{ "input": { "project_id": UUID, "message"?: string (<= 4000) } }`
+  - RLS checks: active project and steps owned by caller.
+  - Result: `{ "assistant_message": string, "ready_to_close": boolean, "suggested_adjustment_step": { "name": string, "description": string } | null }`. (`max_completion_tokens = 650`)
+
+- `POST /functions/v1/ai-gateway/periodic-insights` (`periodic_insights`, #25):
+  - Input: `{ "input": {} }`
+  - RLS checks: bounded aggregate counts for caller's projects, completed actions,
+    and check-ins. Returns welcoming empty state without provider call if empty.
+  - Result: `{ "assistant_message": string, "trends": string[], "facilitators": string[], "blockers": string[], "gentle_suggestions": string[] }`. (`max_completion_tokens = 650`)
 
 ## Provider and safeguards
 
