@@ -12,6 +12,16 @@
         {
           "configureAndroidBackup": true
         }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Autoriser Focus80 à accéder au microphone pour la dictée vocale.",
+          "speechRecognitionPermission": "Autoriser Focus80 à reconnaître votre voix localement pour remplir vos messages avant envoi.",
+          "androidSpeechServicePackages": [
+            "com.google.android.googlequicksearchbox"
+          ]
+        }
       ]
     ],
     "ios": {
