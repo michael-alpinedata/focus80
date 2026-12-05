@@ -93,6 +93,22 @@ function renderScreen({ projects = [], intakeResult = null } = {}) {
         return intakeResults.shift();
       },
     },
+    '../lib/project-progress': {
+      loadCombinedProjectProgress: async () => 0,
+    },
+    '../lib/project-recommendation': {
+      loadTodayRestDay: async () => null,
+      toLocalDateString: () => '2026-12-05',
+    },
+    '../lib/project-roadmap-extensions': {
+      applyRestRescheduleSelections: async () => {},
+      requestRestDayReschedule: async () => ({ assistant_message: '', changes: [] }),
+    },
+    '../lib/project-steps': {
+      loadProjectSteps: async () => [],
+    },
+    './ProjectCyclesPanel': { default: 'ProjectCyclesPanel' },
+    './ProjectHistoryPanel': { default: 'ProjectHistoryPanel' },
     './ProjectRoadmap': { default: 'ProjectRoadmap' },
     'react/jsx-runtime': {
       jsx: (type, props, key) => ({ type, props: { ...props, key } }),
