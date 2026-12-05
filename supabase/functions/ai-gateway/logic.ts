@@ -258,8 +258,8 @@ Réponds en français et retourne uniquement un objet JSON avec exactement ces c
 
 const ROADMAP_SYSTEM_PROMPT =
   `Tu aides l'utilisateur à définir le parcours initial d'un projet Focus80 déjà créé.
-À partir de son message et de l'historique fourni, propose une suite d'étapes concrètes, progressives et bienveillantes. La proposition est uniquement soumise à l'examen de l'utilisateur : ne prétends jamais qu'elle est enregistrée ou activée.
-Réponds en français et retourne uniquement un objet JSON avec exactement ces clés : assistant_message (chaîne concise), proposal (null ou objet contenant uniquement steps). Chaque étape contient exactement name (chaîne non vide), description (chaîne, éventuellement vide) et milestone_date (date réelle AAAA-MM-JJ ou null). N'ajoute aucun statut, poids, ordre, position, identifiant ni autre champ. Utilise null si aucun jalon précis ne peut être proposé.`;
+À partir de son message et de l'historique fourni, propose une suite de 3 à 5 étapes concrètes, progressives, concises et bienveillantes. La proposition est uniquement soumise à l'examen de l'utilisateur : ne prétends jamais qu'elle est enregistrée ou activée.
+Réponds en français et retourne uniquement un objet JSON avec exactement ces clés : assistant_message (chaîne concise), proposal (null ou objet contenant uniquement steps). Chaque étape contient exactement name (chaîne non vide), description (chaîne courte, éventuellement vide) et milestone_date (date réelle AAAA-MM-JJ ou null). N'ajoute aucun statut, poids, ordre, position, identifiant ni autre champ. Utilise null si aucun jalon précis ne peut être proposé.`;
 
 const NEXT_ACTION_SYSTEM_PROMPT =
   `Tu aides l'utilisateur à choisir la prochaine action concrète pour l'étape actuellement en cours d'un projet Focus80.
@@ -576,26 +576,35 @@ function isValidDate(value: string): boolean {
   );
 }
 
-function parseProviderResult(
-  content: unknown,
-): Extract<AiGatewayResponse, { operation: "project_intake" }>["result"] | null {
+function parseProviderJsonContent(content: unknown): unknown | null {
   if (typeof content !== "string") return null;
-  let value: unknown;
+  let trimmed = content.trim();
+  if (!trimmed) return null;
+  const fenceMatch = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
+  if (fenceMatch) {
+    trimmed = fenceMatch[1].trim();
+  }
   try {
-    value = JSON.parse(content);
+    return JSON.parse(trimmed);
   } catch {
     return null;
   }
+}
+
+function parseProviderResult(
+  content: unknown,
+): Extract<AiGatewayResponse, { operation: "project_intake" }>["result"] | null {
+  const value = parseProviderJsonContent(content);
   if (
     !isRecord(value) ||
     !hasOnlyKeys(value, ["assistant_message", "proposal"]) ||
     typeof value.assistant_message !== "string" ||
     value.assistant_message.trim().length === 0 ||
-    value.assistant_message.length > 1_200
+    value.assistant_message.length > 2_000
   ) {
     return null;
   }
-  if (value.proposal === null) {
+  if (value.proposal === null || value.proposal === undefined) {
     return { assistant_message: value.assistant_message, proposal: null };
   }
   if (
@@ -612,6 +621,10 @@ function parseProviderResult(
     return null;
   }
   const proposal = value.proposal;
+  const normalizedDeadline = proposal.deadline === undefined ||
+      proposal.deadline === ""
+    ? null
+    : proposal.deadline;
   if (
     !isNullableString(proposal.title, 200) ||
     !isNullableString(proposal.description, 1_200) ||
@@ -622,9 +635,9 @@ function parseProviderResult(
       proposal.importance !== "Important" &&
       proposal.importance !== "Prioritaire") ||
     !isNullableString(proposal.importance_justification, 600) ||
-    (proposal.deadline !== null &&
-      (typeof proposal.deadline !== "string" ||
-        !isValidDate(proposal.deadline)))
+    (normalizedDeadline !== null &&
+      (typeof normalizedDeadline !== "string" ||
+        !isValidDate(normalizedDeadline)))
   ) {
     return null;
   }
@@ -636,7 +649,7 @@ function parseProviderResult(
       type: proposal.type,
       importance: proposal.importance,
       importance_justification: proposal.importance_justification,
-      deadline: proposal.deadline,
+      deadline: normalizedDeadline,
     },
   };
 }
@@ -644,23 +657,17 @@ function parseProviderResult(
 function parseRoadmapProviderResult(
   content: unknown,
 ): Extract<AiGatewayResponse, { operation: "roadmap_proposal" }>["result"] | null {
-  if (typeof content !== "string") return null;
-  let value: unknown;
-  try {
-    value = JSON.parse(content);
-  } catch {
-    return null;
-  }
+  const value = parseProviderJsonContent(content);
   if (
     !isRecord(value) ||
     !hasOnlyKeys(value, ["assistant_message", "proposal"]) ||
     typeof value.assistant_message !== "string" ||
     value.assistant_message.trim().length === 0 ||
-    value.assistant_message.length > 1_200
+    value.assistant_message.length > 2_000
   ) {
     return null;
   }
-  if (value.proposal === null) {
+  if (value.proposal === null || value.proposal === undefined) {
     return { assistant_message: value.assistant_message, proposal: null };
   }
   if (
@@ -680,18 +687,30 @@ function parseRoadmapProviderResult(
       !isRecord(step) ||
       !hasOnlyKeys(step, ["name", "description", "milestone_date"]) ||
       typeof step.name !== "string" ||
-      step.name.trim().length === 0 ||
-      typeof step.description !== "string" ||
-      (step.milestone_date !== null &&
-        (typeof step.milestone_date !== "string" ||
-          !isValidDate(step.milestone_date)))
+      step.name.trim().length === 0
+    ) {
+      return null;
+    }
+    const normalizedDescription = step.description === undefined ||
+        step.description === null
+      ? ""
+      : step.description;
+    const normalizedMilestone = step.milestone_date === undefined ||
+        step.milestone_date === ""
+      ? null
+      : step.milestone_date;
+    if (
+      typeof normalizedDescription !== "string" ||
+      (normalizedMilestone !== null &&
+        (typeof normalizedMilestone !== "string" ||
+          !isValidDate(normalizedMilestone)))
     ) {
       return null;
     }
     steps.push({
       name: step.name,
-      description: step.description,
-      milestone_date: step.milestone_date,
+      description: normalizedDescription,
+      milestone_date: normalizedMilestone,
     });
   }
   return {
@@ -735,19 +754,13 @@ function parseActionProposalObject(proposal: unknown): ActionProposal | null {
 function parseEnvelope(
   content: unknown,
 ): { assistant_message: string; proposal: unknown } | null {
-  if (typeof content !== "string") return null;
-  let value: unknown;
-  try {
-    value = JSON.parse(content);
-  } catch {
-    return null;
-  }
+  const value = parseProviderJsonContent(content);
   if (
     !isRecord(value) ||
     !hasOnlyKeys(value, ["assistant_message", "proposal"]) ||
     typeof value.assistant_message !== "string" ||
     value.assistant_message.trim().length === 0 ||
-    value.assistant_message.length > 1_200
+    value.assistant_message.length > 2_000
   ) {
     return null;
   }
@@ -1006,18 +1019,12 @@ function parseExtendedProviderResult(
   content: unknown,
   resolution: Record<string, unknown> = {},
 ): Record<string, unknown> | null {
-  if (typeof content !== "string") return null;
-  let value: unknown;
-  try {
-    value = JSON.parse(content);
-  } catch {
-    return null;
-  }
+  const value = parseProviderJsonContent(content);
   if (
     !isRecord(value) ||
     typeof value.assistant_message !== "string" ||
     !value.assistant_message.trim() ||
-    value.assistant_message.length > 1_200
+    value.assistant_message.length > 2_000
   ) {
     return null;
   }
@@ -1864,6 +1871,7 @@ export function createAiGateway(
           body: JSON.stringify({
             model: MODEL,
             messages,
+            reasoning_effort: "low",
             max_completion_tokens: completionTokenLimit,
             response_format: { type: "json_object" },
           }),
