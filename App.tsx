@@ -24,7 +24,10 @@ import ProjectsScreen from './components/ProjectsScreen';
 import EnergyCheckInsScreen from './components/EnergyCheckInsScreen';
 import CheckInPrompt from './components/CheckInPrompt';
 import AppNavigation, { type NavTab } from './components/AppNavigation';
+import DashboardScreen from './components/DashboardScreen';
 import HomeScreen from './components/HomeScreen';
+import MemoryControlScreen from './components/MemoryControlScreen';
+import SettingsScreen from './components/SettingsScreen';
 import {
   dismissCheckInPrompt,
   shouldPromptForCheckIn,
@@ -54,6 +57,7 @@ export default function App() {
   const [projectCreateMode, setProjectCreateMode] = useState<
     'none' | 'guided' | 'manual'
   >('none');
+  const [memoryControlVisible, setMemoryControlVisible] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -285,6 +289,7 @@ export default function App() {
   const handleSelectNavTab = (tab: NavTab) => {
     setCheckInsVisible(false);
     setDomainsVisible(false);
+    setMemoryControlVisible(false);
     setProjectsVisible(tab === 'projects');
     setSelectedProjectId(undefined);
     setProjectCreateMode('none');
@@ -364,18 +369,11 @@ export default function App() {
       return (
         <View style={styles.authenticatedScreen}>
           {checkInPrompt}
-          <View style={styles.container}>
-            <Text style={styles.title}>Tableau de bord personnel</Text>
-            <Text style={styles.message}>
-              Suivi de progression et synthèses bienveillantes disponibles ici prochainement.
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => handleSelectNavTab('home')}
-              style={styles.secondaryButton}
-            >
-              <Text style={styles.secondaryButtonText}>Retour à l’accueil</Text>
-            </Pressable>
+          <View style={styles.authenticatedContent}>
+            <DashboardScreen
+              client={supabase}
+              onBack={() => handleSelectNavTab('home')}
+            />
           </View>
           {navBar}
           <StatusBar style="auto" />
@@ -386,35 +384,25 @@ export default function App() {
       return (
         <View style={styles.authenticatedScreen}>
           {checkInPrompt}
-          <View style={styles.container}>
-            <Text style={styles.title}>Réglages</Text>
-            <Text style={styles.message}>
-              Connecté avec {session.user.email}.
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setDomainsVisible(true)}
-              style={styles.secondaryButton}
-            >
-              <Text style={styles.secondaryButtonText}>Gérer mes domaines</Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setCheckInsVisible(true)}
-              style={styles.secondaryButton}
-            >
-              <Text style={styles.secondaryButtonText}>Check-in énergie</Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              disabled={busy}
-              onPress={logout}
-              style={[styles.button, busy && styles.disabledButton]}
-            >
-              <Text style={styles.buttonText}>
-                {busy ? 'Déconnexion…' : 'Se déconnecter'}
-              </Text>
-            </Pressable>
+          <View style={styles.authenticatedContent}>
+            {memoryControlVisible ? (
+              <MemoryControlScreen
+                client={supabase}
+                onBack={() => setMemoryControlVisible(false)}
+                userId={session.user.id}
+              />
+            ) : (
+              <SettingsScreen
+                busy={busy}
+                client={supabase}
+                onOpenCheckIn={() => setCheckInsVisible(true)}
+                onOpenDomains={() => setDomainsVisible(true)}
+                onOpenMemoryControl={() => setMemoryControlVisible(true)}
+                onSignOut={logout}
+                userEmail={session.user.email ?? ''}
+                userId={session.user.id}
+              />
+            )}
           </View>
           {navBar}
           <StatusBar style="auto" />

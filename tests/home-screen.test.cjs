@@ -108,6 +108,7 @@ function createHarness(overrides = {}) {
       OnboardingGuide: 'OnboardingGuide',
       ProgressiveTipBanner: 'ProgressiveTipBanner',
     },
+    './VoiceAssistantBar': { default: 'VoiceAssistantBar' },
     './WorkSessionScreen': { default: 'WorkSessionScreen' },
   };
 

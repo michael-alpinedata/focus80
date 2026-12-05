@@ -45,6 +45,7 @@ import {
 } from '../lib/project-recommendation';
 import { loadProjects, type Project } from '../lib/projects';
 import { OnboardingGuide, ProgressiveTipBanner } from './OnboardingGuide';
+import VoiceAssistantBar from './VoiceAssistantBar';
 import WorkSessionScreen from './WorkSessionScreen';
 
 export type HomeMode = 'action' | 'daily' | 'assistant';
@@ -731,6 +732,10 @@ export default function HomeScreen({
             placeholder="Ex. : J’ai envie de lancer un nouveau projet ou je ne sais pas par quoi commencer…"
             style={[styles.input, styles.multiline]}
             value={assistantInput}
+          />
+          <VoiceAssistantBar
+            assistantText={assistantReply}
+            onDictatedText={(text) => setAssistantInput(text)}
           />
           <Pressable
             accessibilityRole="button"
