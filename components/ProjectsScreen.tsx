@@ -30,6 +30,8 @@ import ProjectRoadmap from './ProjectRoadmap';
 interface Props {
   client: Pick<SupabaseClient, 'from' | 'rpc' | 'functions'>;
   onBack: () => void;
+  initialSelectedProjectId?: string;
+  initialCreateMode?: 'none' | 'guided' | 'manual';
 }
 
 const types: ProjectType[] = ['À finalité', 'Continu'];
@@ -40,7 +42,12 @@ const importanceChoices: ProjectImportance[] = [
   'Prioritaire',
 ];
 
-export default function ProjectsScreen({ client, onBack }: Props) {
+export default function ProjectsScreen({
+  client,
+  onBack,
+  initialSelectedProjectId,
+  initialCreateMode = 'none',
+}: Props) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [domains, setDomains] = useState<LifeDomain[]>([]);
   const [selected, setSelected] = useState<Project | null | undefined>();
@@ -71,6 +78,18 @@ export default function ProjectsScreen({ client, onBack }: Props) {
       ]);
       setProjects(nextProjects);
       setDomains(nextDomains);
+      if (initialSelectedProjectId) {
+        const match = nextProjects.find((p) => p.id === initialSelectedProjectId);
+        if (match) {
+          setSelected(match);
+          setEditing(false);
+        }
+      } else if (initialCreateMode === 'guided' || initialCreateMode === 'manual') {
+        setSelected(null);
+        setDomainId(nextDomains.find((d) => d.is_active)?.id ?? '');
+        setStatus('Actif');
+        setEditing(true);
+      }
     } catch (loadError) {
       setError(
         loadError instanceof Error
