@@ -281,7 +281,8 @@ Réponds en français et retourne uniquement un objet JSON avec exactement les c
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, apikey, content-type",
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type, x-supabase-api-version",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
   "Cache-Control": "no-store",
   "Content-Type": "application/json; charset=utf-8",
@@ -1515,6 +1516,14 @@ function extractBearerToken(request: Request): string | null {
   return match?.[1] ?? null;
 }
 
+function resolveOperation(pathname: string): AiOperation | undefined {
+  if (ROUTES[pathname]) return ROUTES[pathname];
+  if (pathname.startsWith("/ai-gateway/")) {
+    return ROUTES[`/functions/v1${pathname}`];
+  }
+  return undefined;
+}
+
 export function createAiGateway(
   dependencies: GatewayDependencies,
 ): (request: Request) => Promise<Response> {
@@ -1523,7 +1532,7 @@ export function createAiGateway(
   let queue = Promise.resolve();
 
   const handle = async (request: Request): Promise<Response> => {
-    const operation = ROUTES[new URL(request.url).pathname];
+    const operation = resolveOperation(new URL(request.url).pathname);
     if (!operation) {
       return errorResponse(
         404,
