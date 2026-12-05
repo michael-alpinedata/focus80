@@ -32,18 +32,23 @@ import {
   type NextActionProposal,
 } from '../lib/project-actions-ai';
 import {
+  completeProjectActionAt80,
   createManualProjectAction,
   confirmNextProjectAction,
   loadActiveProjectAction,
   refuseNextProjectAction,
   type ProjectAction,
 } from '../lib/project-actions';
+import { loadProjectIdeas, type ProjectIdea } from '../lib/project-ideas';
+import IdeaReviewPanel from './IdeaReviewPanel';
+import WorkSessionScreen from './WorkSessionScreen';
 
 interface Props {
   client: Pick<SupabaseClient, 'from' | 'rpc' | 'functions'>;
   projectId: string;
   projectTitle?: string;
   projectDescription?: string;
+  onSwitchProject?: () => void;
 }
 
 type DecompositionLevel = {
@@ -70,6 +75,7 @@ export default function ProjectRoadmap({
   projectId,
   projectTitle = '',
   projectDescription = '',
+  onSwitchProject,
 }: Props) {
   const [steps, setSteps] = useState<ProjectStep[]>([]);
   const [progress, setProgress] = useState<number | null>(null);
@@ -117,15 +123,37 @@ export default function ProjectRoadmap({
   const [decomposedActionDescription, setDecomposedActionDescription] =
     useState('');
   const [decomposeMessage, setDecomposeMessage] = useState('');
+  const [sessionOpen, setSessionOpen] = useState(false);
+  const [actionCompleting, setActionCompleting] = useState(false);
+  const [ideas, setIdeas] = useState<ProjectIdea[]>([]);
+  const [ideaReviewOpen, setIdeaReviewOpen] = useState(false);
+  const [ideaReviewTab, setIdeaReviewTab] = useState<'pending' | 'archived'>('pending');
+  const [proactiveReexamineIdea, setProactiveReexamineIdea] =
+    useState<ProjectIdea | null>(null);
+
+  const refreshIdeas = useCallback(async (): Promise<ProjectIdea[]> => {
+    if (typeof loadProjectIdeas !== 'function') return [];
+    try {
+      const nextIdeas = await loadProjectIdeas(client, projectId);
+      setIdeas(nextIdeas);
+      return nextIdeas;
+    } catch {
+      return [];
+    }
+  }, [client, projectId]);
 
   const refresh = useCallback(async (): Promise<ProjectStep[] | null> => {
     try {
-      const [nextSteps, currentAction] = await Promise.all([
+      const [nextSteps, currentAction, nextIdeas] = await Promise.all([
         loadProjectSteps(client, projectId),
         loadActiveProjectAction(client, projectId),
+        typeof loadProjectIdeas === 'function'
+          ? loadProjectIdeas(client, projectId).catch(() => [] as ProjectIdea[])
+          : Promise.resolve([] as ProjectIdea[]),
       ]);
       setSteps(nextSteps);
       setActiveAction(currentAction);
+      setIdeas(nextIdeas);
       setActionsLoaded(true);
       try {
         setProgress(await loadProjectProgress(client, projectId));
@@ -157,6 +185,10 @@ export default function ProjectRoadmap({
     setDecomposedActionDescription('');
     setDecomposeMessage('');
     setManualActionOpen(false);
+    setSessionOpen(false);
+    setActionCompleting(false);
+    setIdeaReviewOpen(false);
+    setProactiveReexamineIdea(null);
     void refresh();
   }, [refresh]);
 
@@ -683,6 +715,63 @@ export default function ProjectRoadmap({
     }
   };
 
+  const handleActionCompletedAt80 = async () => {
+    setSessionOpen(false);
+    setActiveAction(null);
+    clearPendingActionProposals();
+    await refresh();
+    const latestIdeas = await refreshIdeas();
+    const sidelined = latestIdeas.find(idea => idea.status === 'Mise de côté');
+    if (sidelined) {
+      setProactiveReexamineIdea(sidelined);
+    }
+  };
+
+  const completeActiveActionDirectly = async () => {
+    if (!activeAction || actionCompleting) return;
+    setActionCompleting(true);
+    setError('');
+    try {
+      await completeProjectActionAt80(client, projectId, activeAction.id);
+      await handleActionCompletedAt80();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Impossible de valider cette action à 80 %.');
+    } finally {
+      setActionCompleting(false);
+    }
+  };
+
+  const allStepsCompleted =
+    steps.length > 0 && steps.every(step => step.status === 'Terminée');
+  const pendingIdeas = ideas.filter(idea => idea.status === 'En attente');
+  const archivedIdeas = ideas.filter(idea => idea.status === 'Mise de côté');
+
+  if (sessionOpen && activeAction) {
+    return (
+      <WorkSessionScreen
+        action={activeAction}
+        client={client}
+        onActionCompleted={handleActionCompletedAt80}
+        onActionUpdated={updatedAction => setActiveAction(updatedAction)}
+        onExit={async () => {
+          setSessionOpen(false);
+          await refreshIdeas();
+        }}
+        onSwitchProject={
+          onSwitchProject
+            ? () => {
+                setSessionOpen(false);
+                onSwitchProject();
+              }
+            : undefined
+        }
+        projectId={projectId}
+        projectTitle={projectTitle}
+        stepId={activeAction.step_id}
+      />
+    );
+  }
+
   return (
     <View style={styles.box}>
       <Text style={styles.heading}>Parcours du projet</Text>
@@ -751,13 +840,46 @@ export default function ProjectRoadmap({
           {activeAction.estimated_duration_minutes !== null ? (
             <Text>Durée estimée : {activeAction.estimated_duration_minutes} min</Text>
           ) : null}
+          <Pressable
+            accessibilityRole="button"
+            disabled={actionCompleting}
+            onPress={() => {
+              setIdeaReviewOpen(false);
+              setSessionOpen(true);
+            }}
+            style={styles.primaryButton}
+          >
+            <Text style={styles.primaryButtonText}>Démarrer une session de travail</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            disabled={actionCompleting}
+            onPress={() => void completeActiveActionDirectly()}
+            style={styles.secondaryButton}
+          >
+            <Text>
+              {actionCompleting ? 'Validation…' : 'Fait à 80 % — C’est suffisant !'}
+            </Text>
+          </Pressable>
         </View>
       ) : null}
       {!activeAction && actionsLoaded ? (
         <View>
-          {currentStep ? (
+          {allStepsCompleted ? (
+            <View style={styles.step}>
+              <Text style={styles.heading}>Parcours d’étapes achevé</Text>
+              <Text>
+                Toutes les étapes de ce parcours sont terminées. Vous pourrez réaliser le bilan final avant de clôturer ce projet.
+              </Text>
+            </View>
+          ) : currentStep ? (
             <>
               <Text style={styles.heading}>Prochaine action pour {currentStep.name}</Text>
+              {!nextActionProposal && !currentDecomposition && !manualActionOpen ? (
+                <Text>
+                  Aucune action en cours pour le moment sur cette étape. Vous pouvez demander une proposition à l’IA, créer une action manuellement sans IA, ou rester sur cette étape.
+                </Text>
+              ) : null}
               {currentDecomposition ? (
                 <View>
                   {currentDecomposition.assistantMessage ? (
@@ -1170,6 +1292,80 @@ export default function ProjectRoadmap({
           </Pressable>
         </View>
       ) : null}
+      {proactiveReexamineIdea && !ideaReviewOpen ? (
+        <View style={styles.step}>
+          <Text>
+            Suggestion : souhaitez-vous réexaminer l’idée mise de côté « {proactiveReexamineIdea.content} » ?
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              setIdeaReviewTab('archived');
+              setIdeaReviewOpen(true);
+            }}
+            style={styles.secondaryButton}
+          >
+            <Text>Réexaminer cette idée</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => setProactiveReexamineIdea(null)}
+            style={styles.secondaryButton}
+          >
+            <Text>Plus tard</Text>
+          </Pressable>
+        </View>
+      ) : null}
+      {!ideaReviewOpen && (pendingIdeas.length > 0 || archivedIdeas.length > 0) ? (
+        <View style={styles.actions}>
+          {pendingIdeas.length > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                setIdeaReviewTab('pending');
+                setProactiveReexamineIdea(null);
+                setIdeaReviewOpen(true);
+              }}
+              style={styles.secondaryButton}
+            >
+              <Text>Examiner les idées en attente ({pendingIdeas.length})</Text>
+            </Pressable>
+          ) : null}
+          {archivedIdeas.length > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                setIdeaReviewTab('archived');
+                setProactiveReexamineIdea(null);
+                setIdeaReviewOpen(true);
+              }}
+              style={styles.secondaryButton}
+            >
+              <Text>Idées mises de côté ({archivedIdeas.length})</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+      {ideaReviewOpen ? (
+        <IdeaReviewPanel
+          client={client}
+          initialTab={ideaReviewTab}
+          onClose={() => {
+            setIdeaReviewOpen(false);
+            setProactiveReexamineIdea(null);
+          }}
+          onIdeasChanged={async () => {
+            await refreshIdeas();
+            setProactiveReexamineIdea(null);
+          }}
+          onStepsChanged={async () => {
+            await refresh();
+          }}
+          proactiveCandidate={proactiveReexamineIdea}
+          projectId={projectId}
+          steps={steps}
+        />
+      ) : null}
       {error ? <Text accessibilityLiveRegion="polite">{error}</Text> : null}
     </View>
   );
@@ -1183,4 +1379,7 @@ const styles = StyleSheet.create({
   actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', paddingVertical: 8 },
   input: { minHeight: 44, borderWidth: 1, borderColor: '#777', borderRadius: 6, paddingHorizontal: 10, marginVertical: 6 },
   multiline: { minHeight: 88, paddingVertical: 10, textAlignVertical: 'top' },
+  primaryButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 10, backgroundColor: '#1f4d3a', borderRadius: 6, marginTop: 8 },
+  primaryButtonText: { color: '#fff', textAlign: 'center', fontWeight: '600' },
+  secondaryButton: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 10, paddingVertical: 8, borderWidth: 1, borderColor: '#1f4d3a', borderRadius: 6, marginTop: 6 },
 });

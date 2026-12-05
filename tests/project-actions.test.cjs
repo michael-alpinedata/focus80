@@ -15,10 +15,12 @@ new Function('require', 'module', 'exports', outputText)(
   loaded.exports,
 );
 const {
+  completeProjectActionAt80,
   confirmNextProjectAction,
   createManualProjectAction,
   loadActiveProjectAction,
   refuseNextProjectAction,
+  updateActiveProjectAction,
 } = loaded.exports;
 
 const projectId = '123e4567-e89b-12d3-a456-426614174000';
@@ -43,6 +45,7 @@ function createDatabase({
     from(table) {
       let filters = {};
       let pendingInsert;
+      let pendingUpdate;
       const query = {
         select(fields) {
           calls.push(['select', table, fields]);
@@ -58,12 +61,28 @@ function createDatabase({
           calls.push(['insert', table, value]);
           return query;
         },
+        update(value) {
+          pendingUpdate = value;
+          calls.push(['update', table, value]);
+          return query;
+        },
         async maybeSingle() {
           if (table === 'project_actions') {
+            if (pendingUpdate) {
+              const index = actions.findIndex(action =>
+                (!filters.id || action.id === filters.id) &&
+                (!filters.project_id || action.project_id === filters.project_id) &&
+                (!filters.status || action.status === filters.status),
+              );
+              if (index === -1) return { data: null, error: null };
+              actions[index] = { ...actions[index], ...pendingUpdate };
+              return { data: actions[index], error: null };
+            }
             return {
               data: actions.find(action =>
+                (!filters.id || action.id === filters.id) &&
                 action.project_id === filters.project_id &&
-                action.status === filters.status,
+                (!filters.status || action.status === filters.status),
               ) ?? null,
               error: null,
             };
@@ -81,6 +100,16 @@ function createDatabase({
           throw new Error(`Unexpected table ${table}`);
         },
         async single() {
+          if (pendingUpdate && table === 'project_actions') {
+            const index = actions.findIndex(action =>
+              (!filters.id || action.id === filters.id) &&
+              (!filters.project_id || action.project_id === filters.project_id) &&
+              (!filters.status || action.status === filters.status),
+            );
+            if (index === -1) return { data: null, error: { message: 'Not found' } };
+            actions[index] = { ...actions[index], ...pendingUpdate };
+            return { data: actions[index], error: null };
+          }
           if (insertError) {
             if (concurrentAction) actions.push(concurrentAction);
             return { data: null, error: insertError };
@@ -408,4 +437,84 @@ test('manual action reuses an existing or concurrently inserted active action wi
     existingAction.id,
   );
   assert.equal(concurrentDatabase.calls.filter(call => call[0] === 'insert').length, 1);
+});
+
+test('completeProjectActionAt80 marks action Terminée with completed_at and is idempotent on repeat calls', async () => {
+  const activeAction = {
+    id: 'action-80',
+    project_id: projectId,
+    step_id: stepId,
+    title: 'Action à valider',
+    description: 'Description',
+    completion_criteria: 'Suffisant à 80 %.',
+    estimated_duration_minutes: 15,
+    status: 'Active',
+    completed_at: null,
+  };
+  const database = createDatabase({ activeAction });
+
+  const first = await completeProjectActionAt80(database.client, projectId, 'action-80');
+  assert.equal(first.status, 'Terminée');
+  assert.ok(first.completed_at);
+  assert.equal(database.actions[0].status, 'Terminée');
+  const firstCompletedAt = first.completed_at;
+  const updateCallsAfterFirst = database.calls.filter(c => c[0] === 'update').length;
+  assert.equal(updateCallsAfterFirst, 1);
+
+  // Repeat call (double click / retry) is idempotent and preserves completed_at without updating again
+  const second = await completeProjectActionAt80(database.client, projectId, 'action-80');
+  assert.equal(second.status, 'Terminée');
+  assert.equal(second.completed_at, firstCompletedAt);
+  assert.equal(database.calls.filter(c => c[0] === 'update').length, 1);
+
+  // No active action remains
+  assert.equal(await loadActiveProjectAction(database.client, projectId), null);
+});
+
+test('completeProjectActionAt80 rejects refused or missing actions and updateActiveProjectAction updates active action cleanly', async () => {
+  const refusedDatabase = createDatabase({
+    activeAction: {
+      id: 'action-refused',
+      project_id: projectId,
+      step_id: stepId,
+      title: 'Refusée',
+      description: '',
+      completion_criteria: 'Critère',
+      estimated_duration_minutes: null,
+      status: 'Refusée',
+      completed_at: null,
+    },
+  });
+  await assert.rejects(
+    completeProjectActionAt80(refusedDatabase.client, projectId, 'action-refused'),
+    /refusée/i,
+  );
+  await assert.rejects(
+    completeProjectActionAt80(refusedDatabase.client, projectId, 'missing-id'),
+    /introuvable/i,
+  );
+
+  const activeDb = createDatabase({
+    activeAction: {
+      id: 'action-adapt',
+      project_id: projectId,
+      step_id: stepId,
+      title: 'Avant adaptation',
+      description: 'Trop lourd',
+      completion_criteria: 'Tout finir',
+      estimated_duration_minutes: 45,
+      status: 'Active',
+      completed_at: null,
+    },
+  });
+  const adapted = await updateActiveProjectAction(activeDb.client, projectId, 'action-adapt', {
+    title: '  Version allégée  ',
+    description: 'Premier brouillon rapide',
+    completion_criteria: '  3 paragraphes écrits  ',
+    estimated_duration_minutes: 15,
+  });
+  assert.equal(adapted.title, 'Version allégée');
+  assert.equal(adapted.completion_criteria, '3 paragraphes écrits');
+  assert.equal(adapted.estimated_duration_minutes, 15);
+  assert.equal(activeDb.actions.length, 1);
 });
