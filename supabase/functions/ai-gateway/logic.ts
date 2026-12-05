@@ -72,12 +72,42 @@ export type ReplaceActionContextResult =
   | { status: "active_action_exists" }
   | { status: "invalid_context" };
 
+type ExtendedOperation =
+  | "review_idea"
+  | "reexamine_idea"
+  | "timer_review"
+  | "session_unblock"
+  | "project_recommendation"
+  | "energy_adaptation"
+  | "deadline_proposal"
+  | "rest_reschedule"
+  | "roadmap_revision"
+  | "project_reprise"
+  | "project_closure_review"
+  | "periodic_insights";
+
+export type ExtendedContextResult =
+  | {
+    status: "ready";
+    promptData: Record<string, unknown>;
+    resolution?: Record<string, unknown>;
+  }
+  | {
+    status: "empty";
+    response: {
+      operation: ExtendedOperation;
+      result: Record<string, unknown>;
+    };
+  }
+  | { status: "invalid_context" };
+
 type AiOperation =
   | "project_intake"
   | "roadmap_proposal"
   | "next_action"
   | "replace_action"
-  | "decompose_action";
+  | "decompose_action"
+  | ExtendedOperation;
 
 type ActionProposalResult = {
   assistant_message: string;
@@ -91,12 +121,39 @@ type DecomposeActionProposalResult = {
   } | null;
 };
 
+const EXTENDED_OPERATIONS: ReadonlySet<string> = new Set([
+  "review_idea",
+  "reexamine_idea",
+  "timer_review",
+  "session_unblock",
+  "project_recommendation",
+  "energy_adaptation",
+  "deadline_proposal",
+  "rest_reschedule",
+  "roadmap_revision",
+  "project_reprise",
+  "project_closure_review",
+  "periodic_insights",
+]);
+
 const ROUTES: Record<string, AiOperation> = {
   "/functions/v1/ai-gateway/project-intake": "project_intake",
   "/functions/v1/ai-gateway/roadmap-proposal": "roadmap_proposal",
   "/functions/v1/ai-gateway/next-action": "next_action",
   "/functions/v1/ai-gateway/replace-action": "replace_action",
   "/functions/v1/ai-gateway/decompose-action": "decompose_action",
+  "/functions/v1/ai-gateway/review-idea": "review_idea",
+  "/functions/v1/ai-gateway/reexamine-idea": "reexamine_idea",
+  "/functions/v1/ai-gateway/timer-review": "timer_review",
+  "/functions/v1/ai-gateway/session-unblock": "session_unblock",
+  "/functions/v1/ai-gateway/project-recommendation": "project_recommendation",
+  "/functions/v1/ai-gateway/energy-adaptation": "energy_adaptation",
+  "/functions/v1/ai-gateway/deadline-proposal": "deadline_proposal",
+  "/functions/v1/ai-gateway/rest-reschedule": "rest_reschedule",
+  "/functions/v1/ai-gateway/roadmap-revision": "roadmap_revision",
+  "/functions/v1/ai-gateway/project-reprise": "project_reprise",
+  "/functions/v1/ai-gateway/project-closure-review": "project_closure_review",
+  "/functions/v1/ai-gateway/periodic-insights": "periodic_insights",
 };
 
 export type ProjectProposal = {
@@ -135,6 +192,9 @@ export type AiGatewayResponse = {
 } | {
   operation: "decompose_action";
   result: DecomposeActionProposalResult;
+} | {
+  operation: ExtendedOperation;
+  result: Record<string, unknown>;
 };
 
 type AuthenticatedUser = { id: string };
@@ -159,6 +219,11 @@ type GatewayDependencies = {
     projectId: string,
     stepId: string,
   ) => Promise<ReplaceActionContextResult>;
+  loadExtendedContext?: (
+    operation: ExtendedOperation,
+    token: string,
+    input: Record<string, unknown>,
+  ) => Promise<ExtendedContextResult>;
   getApiKey: () => string | undefined;
   fetch: typeof fetch;
   now: () => number;
@@ -736,6 +801,674 @@ function parseDecomposeActionProviderResult(
   };
 }
 
+const EXTENDED_SYSTEM_PROMPTS: Record<ExtendedOperation, string> = {
+  review_idea:
+    `Tu aides à trier une idée capturée sur un projet Focus80 sans perturber la session.
+Réponds en français en JSON strict avec exactement les clés assistant_message et recommendation.
+recommendation contient exactement : decision ("existing_step" | "new_step" | "sideline"), reason (chaîne), target_step_name (nom d'étape existante ou null), new_step ({ name, description } ou null).`,
+  reexamine_idea:
+    `Tu aides à réexaminer une idée mise de côté d'un projet Focus80 lorsque le contexte évolue.
+Réponds en français en JSON strict avec exactement les clés assistant_message et recommendation.
+recommendation contient exactement : decision ("existing_step" | "new_step" | "sideline"), reason (chaîne), target_step_name (nom d'étape existante ou null), new_step ({ name, description } ou null).`,
+  timer_review:
+    `Tu aides l'utilisateur en fin de minuteur à choisir calmement la suite sans jamais décider à sa place.
+Réponds en français en JSON strict avec exactement les clés assistant_message et recommendation (exactement "Terminer à 80 %", "Continuer" ou "Reporter").`,
+  session_unblock:
+    `Tu aides à débloquer une session de travail avec bienveillance, en posant une seule question ciblée à la fois.
+Réponds en français en JSON strict avec exactement : assistant_message, quick_choices (tableau de 0 à 3 chaînes), proposed_substeps (tableau de 0 à 4 chaînes), proposed_action_adaptation (null ou objet { title, description, completion_criteria, estimated_duration_minutes? }).`,
+  project_recommendation:
+    `Tu recommandes le projet actif le plus pertinent selon les facteurs disponibles (importance, échéance, récence, avancement, énergie du jour, retours récents) sans inventer aucune donnée manquante.
+Réponds en français en JSON strict avec exactement : assistant_message et recommendation (null ou { candidate_index (entier >=0), justification (chaîne citant uniquement les facteurs fournis), used_factors (tableau de chaînes) }).`,
+  energy_adaptation:
+    `Tu adaptes la quantité, la nature et la durée de travail à l'énergie et aux états mentaux du jour, sans culpabilisation.
+Réponds en français en JSON strict avec exactement : assistant_message et adaptation (null ou { level ("normal" | "action très légère" | "repos complet"), workload_summary, action_nature ("simple/mécanique" | "exigeante" | "repos"), recommended_duration_minutes (entier > 0 ou null), justification }).`,
+  deadline_proposal:
+    `Tu proposes une échéance globale facultative et des jalons par étape réalistes (AAAA-MM-JJ ou null).
+Réponds en français en JSON strict avec exactement : assistant_message et proposal (null ou { deadline (AAAA-MM-JJ ou null), step_milestones (tableau de { step_name, milestone_date (AAAA-MM-JJ ou null) }) }).`,
+  rest_reschedule:
+    `Suite à une journée de repos, propose un réajustement bienveillant des échéances et jalons datés fournis.
+Réponds en français en JSON strict avec exactement : assistant_message et changes (tableau de { candidate_index (entier), proposed_deadline (AAAA-MM-JJ ou null), steps (tableau de { step_index (entier), proposed_milestone (AAAA-MM-JJ ou null) }) }).`,
+  roadmap_revision:
+    `Tu proposes une révision des étapes non terminées d'un projet Focus80 sans modifier les étapes terminées.
+Réponds en français en JSON strict avec exactement : assistant_message et proposal (null ou { steps (tableau de { action ("keep" | "update" | "add"), target_step_name (string ou null), name, description, milestone_date (AAAA-MM-JJ ou null) }) }).`,
+  project_reprise:
+    `Tu accueilles sans jugement le retour sur un projet après interruption.
+Réponds en français en JSON strict avec exactement : assistant_message, question (string ou null), quick_choices (tableau de chaînes), suggested_action (null ou { title, description, completion_criteria, estimated_duration_minutes? }).`,
+  project_closure_review:
+    `Tu réalises le bilan final d'un projet dont les étapes sont achevées, en vérifiant si le résultat attendu est atteint.
+Réponds en français en JSON strict avec exactement : assistant_message, ready_to_close (booléen), suggested_adjustment_step (null ou { name, description }).`,
+  periodic_insights:
+    `Tu formules une synthèse périodique bienveillante des tendances, facteurs facilitants et blocages sans aucune note ni jugement.
+Réponds en français en JSON strict avec exactement : assistant_message, trends (tableau de chaînes), facilitators (tableau de chaînes), blockers (tableau de chaînes), gentle_suggestions (tableau de chaînes).`,
+};
+
+function validateSubstepsPayload(value: unknown): Array<{ title: string; completed: boolean }> | null {
+  if (!Array.isArray(value) || value.length > 30) return null;
+  const result: Array<{ title: string; completed: boolean }> = [];
+  for (const item of value) {
+    if (
+      !isRecord(item) ||
+      !hasOnlyKeys(item, ["title", "completed"]) ||
+      typeof item.title !== "string" ||
+      item.title.length > 200 ||
+      typeof item.completed !== "boolean"
+    ) {
+      return null;
+    }
+    result.push({ title: item.title, completed: item.completed });
+  }
+  return result;
+}
+
+function validateExtendedInput(
+  operation: ExtendedOperation,
+  body: unknown,
+): Record<string, unknown> | null {
+  if (!isRecord(body) || !hasOnlyKeys(body, ["input"]) || !isRecord(body.input)) {
+    return null;
+  }
+  const raw = body.input;
+
+  if (operation === "review_idea" || operation === "reexamine_idea") {
+    if (
+      !hasOnlyKeys(raw, ["project_id", "idea_id", "message"]) ||
+      typeof raw.project_id !== "string" || !isUuid(raw.project_id) ||
+      typeof raw.idea_id !== "string" || !isUuid(raw.idea_id) ||
+      (raw.message !== undefined &&
+        (typeof raw.message !== "string" || raw.message.length > 4_000))
+    ) {
+      return null;
+    }
+    return {
+      project_id: raw.project_id,
+      idea_id: raw.idea_id,
+      ...(raw.message !== undefined ? { message: raw.message } : {}),
+    };
+  }
+
+  if (operation === "timer_review") {
+    if (
+      !hasOnlyKeys(raw, ["project_id", "action_id", "substeps", "note"]) ||
+      typeof raw.project_id !== "string" || !isUuid(raw.project_id) ||
+      typeof raw.action_id !== "string" || !isUuid(raw.action_id) ||
+      (raw.note !== undefined &&
+        (typeof raw.note !== "string" || raw.note.length > 1_200))
+    ) {
+      return null;
+    }
+    const substeps = validateSubstepsPayload(raw.substeps);
+    if (!substeps) return null;
+    return {
+      project_id: raw.project_id,
+      action_id: raw.action_id,
+      substeps,
+      ...(raw.note !== undefined ? { note: raw.note } : {}),
+    };
+  }
+
+  if (operation === "session_unblock") {
+    if (
+      !hasOnlyKeys(raw, ["project_id", "step_id", "message", "history", "substeps"]) ||
+      typeof raw.project_id !== "string" || !isUuid(raw.project_id) ||
+      typeof raw.step_id !== "string" || !isUuid(raw.step_id) ||
+      typeof raw.message !== "string" || !raw.message.trim() ||
+      raw.message.length > 4_000
+    ) {
+      return null;
+    }
+    const history = raw.history === undefined ? undefined : validateHistory(raw.history);
+    if (raw.history !== undefined && !history) return null;
+    const substeps = raw.substeps === undefined ? undefined : validateSubstepsPayload(raw.substeps);
+    if (raw.substeps !== undefined && !substeps) return null;
+    return {
+      project_id: raw.project_id,
+      step_id: raw.step_id,
+      message: raw.message.trim(),
+      ...(history ? { history } : {}),
+      ...(substeps ? { substeps } : {}),
+    };
+  }
+
+  if (operation === "project_recommendation" || operation === "energy_adaptation") {
+    if (
+      !hasOnlyKeys(raw, ["local_date"]) ||
+      (raw.local_date !== undefined &&
+        (typeof raw.local_date !== "string" || !isValidDate(raw.local_date)))
+    ) {
+      return null;
+    }
+    return raw.local_date ? { local_date: raw.local_date } : {};
+  }
+
+  if (operation === "deadline_proposal" || operation === "project_closure_review") {
+    if (
+      !hasOnlyKeys(raw, ["project_id", "message"]) ||
+      typeof raw.project_id !== "string" || !isUuid(raw.project_id) ||
+      (raw.message !== undefined &&
+        (typeof raw.message !== "string" || raw.message.length > 4_000))
+    ) {
+      return null;
+    }
+    return {
+      project_id: raw.project_id,
+      ...(raw.message !== undefined ? { message: raw.message } : {}),
+    };
+  }
+
+  if (operation === "rest_reschedule") {
+    if (
+      !hasOnlyKeys(raw, ["rest_date"]) ||
+      typeof raw.rest_date !== "string" ||
+      !isValidDate(raw.rest_date)
+    ) {
+      return null;
+    }
+    return { rest_date: raw.rest_date };
+  }
+
+  if (operation === "roadmap_revision" || operation === "project_reprise") {
+    if (
+      !hasOnlyKeys(raw, ["project_id", "message", "history"]) ||
+      typeof raw.project_id !== "string" || !isUuid(raw.project_id) ||
+      (operation === "roadmap_revision" &&
+        (typeof raw.message !== "string" || !raw.message.trim() || raw.message.length > 4_000)) ||
+      (operation === "project_reprise" &&
+        raw.message !== undefined &&
+        (typeof raw.message !== "string" || raw.message.length > 4_000))
+    ) {
+      return null;
+    }
+    const history = raw.history === undefined ? undefined : validateHistory(raw.history);
+    if (raw.history !== undefined && !history) return null;
+    return {
+      project_id: raw.project_id,
+      ...(typeof raw.message === "string" ? { message: raw.message.trim() } : {}),
+      ...(history ? { history } : {}),
+    };
+  }
+
+  // periodic_insights
+  if (!hasOnlyKeys(raw, [])) return null;
+  return {};
+}
+
+function isStringArray(value: unknown, maxItems = 10): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= maxItems &&
+    value.every((item) => typeof item === "string" && item.length <= 400)
+  );
+}
+
+function parseExtendedProviderResult(
+  operation: ExtendedOperation,
+  content: unknown,
+  resolution: Record<string, unknown> = {},
+): Record<string, unknown> | null {
+  if (typeof content !== "string") return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(content);
+  } catch {
+    return null;
+  }
+  if (
+    !isRecord(value) ||
+    typeof value.assistant_message !== "string" ||
+    !value.assistant_message.trim() ||
+    value.assistant_message.length > 1_200
+  ) {
+    return null;
+  }
+
+  if (operation === "review_idea" || operation === "reexamine_idea") {
+    if (
+      !hasOnlyKeys(value, ["assistant_message", "recommendation"]) ||
+      !isRecord(value.recommendation) ||
+      !hasOnlyKeys(value.recommendation, [
+        "decision",
+        "reason",
+        "target_step_name",
+        "new_step",
+      ])
+    ) {
+      return null;
+    }
+    const rec = value.recommendation;
+    if (
+      (rec.decision !== "existing_step" &&
+        rec.decision !== "new_step" &&
+        rec.decision !== "sideline") ||
+      typeof rec.reason !== "string"
+    ) {
+      return null;
+    }
+    const stepMap = isRecord(resolution.stepIdByName)
+      ? (resolution.stepIdByName as Record<string, string>)
+      : {};
+    const stepName = typeof rec.target_step_name === "string"
+      ? rec.target_step_name
+      : null;
+    const resolvedStepId = stepName
+      ? (stepMap[stepName.toLowerCase()] ?? null)
+      : null;
+
+    let parsedNewStep: { name: string; description: string } | null = null;
+    if (rec.new_step !== null && rec.new_step !== undefined) {
+      if (
+        !isRecord(rec.new_step) ||
+        typeof rec.new_step.name !== "string" ||
+        !rec.new_step.name.trim() ||
+        typeof rec.new_step.description !== "string"
+      ) {
+        return null;
+      }
+      parsedNewStep = {
+        name: rec.new_step.name.trim(),
+        description: rec.new_step.description,
+      };
+    }
+
+    return {
+      assistant_message: value.assistant_message,
+      recommendation: {
+        decision: rec.decision,
+        reason: rec.reason,
+        target_step_id: resolvedStepId,
+        target_step_name: stepName,
+        new_step: parsedNewStep,
+      },
+    };
+  }
+
+  if (operation === "timer_review") {
+    if (
+      !hasOnlyKeys(value, ["assistant_message", "recommendation"]) ||
+      (value.recommendation !== "Terminer à 80 %" &&
+        value.recommendation !== "Continuer" &&
+        value.recommendation !== "Reporter")
+    ) {
+      return null;
+    }
+    return {
+      assistant_message: value.assistant_message,
+      recommendation: value.recommendation,
+    };
+  }
+
+  if (operation === "session_unblock") {
+    if (
+      !hasOnlyKeys(value, [
+        "assistant_message",
+        "quick_choices",
+        "proposed_substeps",
+        "proposed_action_adaptation",
+      ])
+    ) {
+      return null;
+    }
+    const quickChoices = value.quick_choices === undefined
+      ? []
+      : isStringArray(value.quick_choices, 5)
+      ? value.quick_choices
+      : null;
+    const proposedSubsteps = value.proposed_substeps === undefined
+      ? []
+      : isStringArray(value.proposed_substeps, 6)
+      ? value.proposed_substeps
+      : null;
+    if (!quickChoices || !proposedSubsteps) return null;
+
+    let adaptation: ActionProposal | null = null;
+    if (
+      value.proposed_action_adaptation !== undefined &&
+      value.proposed_action_adaptation !== null
+    ) {
+      adaptation = parseActionProposalObject(value.proposed_action_adaptation);
+      if (!adaptation) return null;
+    }
+    return {
+      assistant_message: value.assistant_message,
+      quick_choices: quickChoices,
+      proposed_substeps: proposedSubsteps,
+      proposed_action_adaptation: adaptation,
+    };
+  }
+
+  if (operation === "project_recommendation") {
+    if (!hasOnlyKeys(value, ["assistant_message", "recommendation"])) return null;
+    if (value.recommendation === null) {
+      return { assistant_message: value.assistant_message, recommendation: null };
+    }
+    if (
+      !isRecord(value.recommendation) ||
+      !hasOnlyKeys(value.recommendation, [
+        "candidate_index",
+        "justification",
+        "used_factors",
+      ]) ||
+      !Number.isInteger(value.recommendation.candidate_index) ||
+      typeof value.recommendation.justification !== "string" ||
+      !value.recommendation.justification.trim() ||
+      !isStringArray(value.recommendation.used_factors, 10)
+    ) {
+      return null;
+    }
+    const candidateMap = isRecord(resolution.candidateMap)
+      ? (resolution.candidateMap as Record<
+        string,
+        { project_id: string; project_title: string; domain_name: string | null }
+      >)
+      : {};
+    const matched = candidateMap[String(value.recommendation.candidate_index)];
+    if (!matched) return null;
+    return {
+      assistant_message: value.assistant_message,
+      recommendation: {
+        project_id: matched.project_id,
+        project_title: matched.project_title,
+        domain_name: matched.domain_name,
+        justification: value.recommendation.justification,
+        used_factors: value.recommendation.used_factors,
+      },
+    };
+  }
+
+  if (operation === "energy_adaptation") {
+    if (!hasOnlyKeys(value, ["assistant_message", "adaptation"])) return null;
+    if (value.adaptation === null) {
+      return { assistant_message: value.assistant_message, adaptation: null };
+    }
+    const ad = value.adaptation;
+    if (
+      !isRecord(ad) ||
+      !hasOnlyKeys(ad, [
+        "level",
+        "workload_summary",
+        "action_nature",
+        "recommended_duration_minutes",
+        "justification",
+      ]) ||
+      (ad.level !== "normal" &&
+        ad.level !== "action très légère" &&
+        ad.level !== "repos complet") ||
+      typeof ad.workload_summary !== "string" ||
+      (ad.action_nature !== "simple/mécanique" &&
+        ad.action_nature !== "exigeante" &&
+        ad.action_nature !== "repos") ||
+      (ad.recommended_duration_minutes !== null &&
+        (!Number.isInteger(ad.recommended_duration_minutes) ||
+          (ad.recommended_duration_minutes as number) <= 0)) ||
+      typeof ad.justification !== "string"
+    ) {
+      return null;
+    }
+    return {
+      assistant_message: value.assistant_message,
+      adaptation: {
+        level: ad.level,
+        workload_summary: ad.workload_summary,
+        action_nature: ad.action_nature,
+        recommended_duration_minutes: ad.recommended_duration_minutes,
+        justification: ad.justification,
+      },
+    };
+  }
+
+  if (operation === "deadline_proposal") {
+    if (!hasOnlyKeys(value, ["assistant_message", "proposal"])) return null;
+    if (value.proposal === null) {
+      return { assistant_message: value.assistant_message, proposal: null };
+    }
+    const prop = value.proposal;
+    if (
+      !isRecord(prop) ||
+      !hasOnlyKeys(prop, ["deadline", "step_milestones"]) ||
+      (prop.deadline !== null &&
+        (typeof prop.deadline !== "string" || !isValidDate(prop.deadline))) ||
+      !Array.isArray(prop.step_milestones)
+    ) {
+      return null;
+    }
+    const stepMilestones: Array<{
+      step_name: string;
+      milestone_date: string | null;
+    }> = [];
+    for (const item of prop.step_milestones) {
+      if (
+        !isRecord(item) ||
+        !hasOnlyKeys(item, ["step_name", "milestone_date"]) ||
+        typeof item.step_name !== "string" ||
+        !item.step_name.trim() ||
+        (item.milestone_date !== null &&
+          (typeof item.milestone_date !== "string" ||
+            !isValidDate(item.milestone_date)))
+      ) {
+        return null;
+      }
+      stepMilestones.push({
+        step_name: item.step_name,
+        milestone_date: item.milestone_date,
+      });
+    }
+    return {
+      assistant_message: value.assistant_message,
+      proposal: {
+        deadline: prop.deadline,
+        step_milestones: stepMilestones,
+      },
+    };
+  }
+
+  if (operation === "rest_reschedule") {
+    if (
+      !hasOnlyKeys(value, ["assistant_message", "changes"]) ||
+      !Array.isArray(value.changes)
+    ) {
+      return null;
+    }
+    const itemMap = isRecord(resolution.itemMap)
+      ? (resolution.itemMap as Record<
+        string,
+        {
+          project_id: string;
+          project_title: string;
+          current_deadline: string | null;
+          stepMap: Record<
+            string,
+            {
+              step_id: string;
+              step_name: string;
+              current_milestone: string | null;
+            }
+          >;
+        }
+      >)
+      : {};
+    const resolvedChanges = [];
+    for (const ch of value.changes) {
+      if (
+        !isRecord(ch) ||
+        !hasOnlyKeys(ch, ["candidate_index", "proposed_deadline", "steps"]) ||
+        !Number.isInteger(ch.candidate_index) ||
+        (ch.proposed_deadline !== null &&
+          (typeof ch.proposed_deadline !== "string" ||
+            !isValidDate(ch.proposed_deadline))) ||
+        !Array.isArray(ch.steps)
+      ) {
+        return null;
+      }
+      const projMeta = itemMap[String(ch.candidate_index)];
+      if (!projMeta) return null;
+      const resolvedSteps = [];
+      for (const st of ch.steps) {
+        if (
+          !isRecord(st) ||
+          !hasOnlyKeys(st, ["step_index", "proposed_milestone"]) ||
+          !Number.isInteger(st.step_index) ||
+          (st.proposed_milestone !== null &&
+            (typeof st.proposed_milestone !== "string" ||
+              !isValidDate(st.proposed_milestone)))
+        ) {
+          return null;
+        }
+        const stepMeta = projMeta.stepMap[String(st.step_index)];
+        if (!stepMeta) return null;
+        resolvedSteps.push({
+          step_id: stepMeta.step_id,
+          step_name: stepMeta.step_name,
+          current_milestone: stepMeta.current_milestone,
+          proposed_milestone: st.proposed_milestone,
+        });
+      }
+      resolvedChanges.push({
+        project_id: projMeta.project_id,
+        project_title: projMeta.project_title,
+        current_deadline: projMeta.current_deadline,
+        proposed_deadline: ch.proposed_deadline,
+        steps: resolvedSteps,
+      });
+    }
+    return {
+      assistant_message: value.assistant_message,
+      changes: resolvedChanges,
+    };
+  }
+
+  if (operation === "roadmap_revision") {
+    if (!hasOnlyKeys(value, ["assistant_message", "proposal"])) return null;
+    if (value.proposal === null) {
+      return { assistant_message: value.assistant_message, proposal: null };
+    }
+    if (
+      !isRecord(value.proposal) ||
+      !hasOnlyKeys(value.proposal, ["steps"]) ||
+      !Array.isArray(value.proposal.steps)
+    ) {
+      return null;
+    }
+    const steps = [];
+    for (const st of value.proposal.steps) {
+      if (
+        !isRecord(st) ||
+        !hasOnlyKeys(st, [
+          "action",
+          "target_step_name",
+          "name",
+          "description",
+          "milestone_date",
+        ]) ||
+        (st.action !== "keep" && st.action !== "update" && st.action !== "add") ||
+        (st.target_step_name !== null &&
+          st.target_step_name !== undefined &&
+          typeof st.target_step_name !== "string") ||
+        typeof st.name !== "string" || !st.name.trim() ||
+        typeof st.description !== "string" ||
+        (st.milestone_date !== null &&
+          (typeof st.milestone_date !== "string" ||
+            !isValidDate(st.milestone_date)))
+      ) {
+        return null;
+      }
+      steps.push({
+        action: st.action,
+        target_step_name: st.target_step_name ?? null,
+        name: st.name,
+        description: st.description,
+        milestone_date: st.milestone_date,
+      });
+    }
+    return {
+      assistant_message: value.assistant_message,
+      proposal: { steps },
+    };
+  }
+
+  if (operation === "project_reprise") {
+    if (
+      !hasOnlyKeys(value, [
+        "assistant_message",
+        "question",
+        "quick_choices",
+        "suggested_action",
+      ]) ||
+      (value.question !== null && typeof value.question !== "string") ||
+      !isStringArray(value.quick_choices, 5)
+    ) {
+      return null;
+    }
+    let suggestedAction: ActionProposal | null = null;
+    if (value.suggested_action !== null) {
+      suggestedAction = parseActionProposalObject(value.suggested_action);
+      if (!suggestedAction) return null;
+    }
+    return {
+      assistant_message: value.assistant_message,
+      question: value.question,
+      quick_choices: value.quick_choices,
+      suggested_action: suggestedAction,
+    };
+  }
+
+  if (operation === "project_closure_review") {
+    if (
+      !hasOnlyKeys(value, [
+        "assistant_message",
+        "ready_to_close",
+        "suggested_adjustment_step",
+      ]) ||
+      typeof value.ready_to_close !== "boolean"
+    ) {
+      return null;
+    }
+    let adjustment: { name: string; description: string } | null = null;
+    if (value.suggested_adjustment_step !== null) {
+      if (
+        !isRecord(value.suggested_adjustment_step) ||
+        !hasOnlyKeys(value.suggested_adjustment_step, ["name", "description"]) ||
+        typeof value.suggested_adjustment_step.name !== "string" ||
+        !value.suggested_adjustment_step.name.trim() ||
+        typeof value.suggested_adjustment_step.description !== "string"
+      ) {
+        return null;
+      }
+      adjustment = {
+        name: value.suggested_adjustment_step.name.trim(),
+        description: value.suggested_adjustment_step.description,
+      };
+    }
+    return {
+      assistant_message: value.assistant_message,
+      ready_to_close: value.ready_to_close,
+      suggested_adjustment_step: adjustment,
+    };
+  }
+
+  // periodic_insights
+  if (
+    !hasOnlyKeys(value, [
+      "assistant_message",
+      "trends",
+      "facilitators",
+      "blockers",
+      "gentle_suggestions",
+    ]) ||
+    !isStringArray(value.trends, 8) ||
+    !isStringArray(value.facilitators, 8) ||
+    !isStringArray(value.blockers, 8) ||
+    !isStringArray(value.gentle_suggestions, 8)
+  ) {
+    return null;
+  }
+  return {
+    assistant_message: value.assistant_message,
+    trends: value.trends,
+    facilitators: value.facilitators,
+    blockers: value.blockers,
+    gentle_suggestions: value.gentle_suggestions,
+  };
+}
+
 function boundedCacheSet(
   cache: Map<string, CacheEntry>,
   key: string,
@@ -848,6 +1581,7 @@ export function createAiGateway(
         "The request body must be valid JSON.",
       );
     }
+    const isExtended = EXTENDED_OPERATIONS.has(operation);
     const input = operation === "project_intake"
       ? validateIntakeInput(body)
       : operation === "roadmap_proposal"
@@ -856,7 +1590,9 @@ export function createAiGateway(
       ? validateNextActionInput(body)
       : operation === "replace_action"
       ? validateReplaceActionInput(body)
-      : validateDecomposeActionInput(body);
+      : operation === "decompose_action"
+      ? validateDecomposeActionInput(body)
+      : validateExtendedInput(operation as ExtendedOperation, body);
     if (!input) {
       return jsonError(
         400,
@@ -867,7 +1603,43 @@ export function createAiGateway(
 
     let nextActionContext: NextActionContext | undefined;
     let replacementContext: ReplaceActionContext | undefined;
-    if (
+    let extendedPromptData: Record<string, unknown> | undefined;
+    let extendedResolution: Record<string, unknown> | undefined;
+    if (isExtended) {
+      if (!dependencies.loadExtendedContext) {
+        return jsonError(
+          503,
+          "service_unavailable",
+          "The AI service is temporarily unavailable.",
+        );
+      }
+      let extResult: ExtendedContextResult;
+      try {
+        extResult = await dependencies.loadExtendedContext(
+          operation as ExtendedOperation,
+          token,
+          input as Record<string, unknown>,
+        );
+      } catch {
+        return jsonError(
+          503,
+          "service_unavailable",
+          "The AI service is temporarily unavailable.",
+        );
+      }
+      if (extResult.status === "empty") {
+        return jsonResponse(extResult.response, 200);
+      }
+      if (extResult.status !== "ready") {
+        return jsonError(
+          404,
+          "invalid_context",
+          "The selected context is unavailable.",
+        );
+      }
+      extendedPromptData = extResult.promptData;
+      extendedResolution = extResult.resolution;
+    } else if (
       operation === "next_action" ||
       operation === "replace_action" ||
       operation === "decompose_action"
@@ -928,9 +1700,11 @@ export function createAiGateway(
     let hash: string;
     try {
       hash = await dependencies.hash(JSON.stringify(
-        operation === "next_action" ||
-          operation === "replace_action" ||
-          operation === "decompose_action"
+        isExtended
+          ? { input, context: extendedPromptData }
+          : operation === "next_action" ||
+            operation === "replace_action" ||
+            operation === "decompose_action"
           ? {
             input,
             context: operation === "replace_action"
@@ -963,7 +1737,9 @@ export function createAiGateway(
       );
     }
 
-    const systemPrompt = operation === "project_intake"
+    const systemPrompt = isExtended
+      ? EXTENDED_SYSTEM_PROMPTS[operation as ExtendedOperation]
+      : operation === "project_intake"
       ? SYSTEM_PROMPT
       : operation === "roadmap_proposal"
       ? ROADMAP_SYSTEM_PROMPT
@@ -972,7 +1748,14 @@ export function createAiGateway(
       : operation === "decompose_action"
       ? DECOMPOSE_ACTION_SYSTEM_PROMPT
       : NEXT_ACTION_SYSTEM_PROMPT;
-    const actionMessage = operation === "next_action"
+    const actionMessage = isExtended
+      ? `Contexte (données) : ${JSON.stringify(extendedPromptData)}\nDemande : ${
+        typeof (input as Record<string, unknown>).message === "string" &&
+          String((input as Record<string, unknown>).message).trim()
+          ? String((input as Record<string, unknown>).message).trim()
+          : "Traite cette demande selon les instructions."
+      }`
+      : operation === "next_action"
       ? `Contexte du projet et de l'étape (données de contexte) : ${
         JSON.stringify(nextActionContext)
       }\nDemande complémentaire : ${
@@ -994,7 +1777,8 @@ export function createAiGateway(
           "Décompose cette action en 2 à 4 actions plus petites et plus faciles à commencer."
       }`
       : undefined;
-    const userMessage = operation === "next_action" ||
+    const userMessage = isExtended ||
+        operation === "next_action" ||
         operation === "replace_action" ||
         operation === "decompose_action"
       ? actionMessage as string
@@ -1011,7 +1795,10 @@ export function createAiGateway(
     ];
     const completionTokenLimit = operation === "project_intake"
       ? COMPLETION_TOKEN_LIMIT
-      : operation === "roadmap_proposal"
+      : operation === "roadmap_proposal" ||
+          operation === "deadline_proposal" ||
+          operation === "rest_reschedule" ||
+          operation === "roadmap_revision"
       ? ROADMAP_COMPLETION_TOKEN_LIMIT
       : operation === "decompose_action"
       ? DECOMPOSE_ACTION_COMPLETION_TOKEN_LIMIT
@@ -1145,7 +1932,21 @@ export function createAiGateway(
       ? providerBody.choices[0].message.content
       : undefined;
     let response: AiGatewayResponse;
-    if (operation === "project_intake") {
+    if (isExtended) {
+      const result = parseExtendedProviderResult(
+        operation as ExtendedOperation,
+        content,
+        extendedResolution,
+      );
+      if (!result) {
+        return jsonError(
+          502,
+          "provider_error",
+          "The AI service returned an invalid response.",
+        );
+      }
+      response = { operation: operation as ExtendedOperation, result };
+    } else if (operation === "project_intake") {
       const result = parseProviderResult(content);
       if (!result) {
         return jsonError(
