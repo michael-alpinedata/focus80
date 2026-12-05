@@ -73,7 +73,7 @@ function createHarness(initialOverrides = {}, behavior = {}) {
   }
   const initialized = states.map(() => true);
   let hookIndex = 0;
-  const calls = { confirm: [], decompose: [], manual: [], saveStep: [], refuse: [], replace: [] };
+  const calls = { confirm: [], decompose: [], manual: [], saveStep: [], refuse: [], replace: [], completeAt80: [] };
   const action = {
     id: 'action-1',
     project_id: currentStep.project_id,
@@ -163,6 +163,11 @@ function createHarness(initialOverrides = {}, behavior = {}) {
       requestRoadmapProposal: async () => ({ assistant_message: '', proposal: null }),
     },
     '../lib/project-actions': {
+      completeProjectActionAt80: async (...args) => {
+        calls.completeAt80.push(args);
+        if (behavior.completeAt80) return behavior.completeAt80(...args);
+        return { ...action, status: 'Terminée', completed_at: '2026-12-05T12:00:00Z' };
+      },
       confirmNextProjectAction: async (...args) => {
         calls.confirm.push(args);
         return action;
@@ -178,6 +183,11 @@ function createHarness(initialOverrides = {}, behavior = {}) {
         return {};
       },
     },
+    '../lib/project-ideas': {
+      loadProjectIdeas: async () => (behavior.loadIdeas ? behavior.loadIdeas() : []),
+    },
+    './IdeaReviewPanel': { default: 'IdeaReviewPanel' },
+    './WorkSessionScreen': { default: 'WorkSessionScreen' },
   };
   const loaded = { exports: {} };
   new Function('require', 'module', 'exports', outputText)(
@@ -698,4 +708,91 @@ test('decompose errors and null proposal keep the current proposal, allow retry,
   assert.ok(conflictText.includes('Action active concurrente'));
   assert.equal(conflictText.includes('Impossible de décomposer'), false);
   assert.equal(conflictHarness.calls.confirm.length, 0);
+});
+
+test('active action opens WorkSessionScreen and supports quick 80% validation without auto-creating next action', async () => {
+  const activeAction = {
+    id: 'active-80',
+    project_id: currentStep.project_id,
+    step_id: currentStep.id,
+    title: 'Action à valider',
+    description: '',
+    completion_criteria: 'Critère 80 %.',
+    estimated_duration_minutes: 15,
+  };
+  const sessionHarness = createHarness({ 17: activeAction });
+  let tree = sessionHarness.render();
+  findButton(tree, 'Démarrer une session de travail').props.onPress();
+  tree = sessionHarness.render();
+  assert.equal(tree.type?.default ?? tree.type, 'WorkSessionScreen');
+
+  let active = activeAction;
+  const completeHarness = createHarness(
+    { 17: activeAction },
+    {
+      loadActive: async () => active,
+      completeAt80: async () => {
+        active = null;
+        return { ...activeAction, status: 'Terminée', completed_at: '2026-12-05T12:00:00Z' };
+      },
+    },
+  );
+  tree = completeHarness.render();
+  await findButton(tree, 'Fait à 80 % — C’est suffisant !').props.onPress();
+  await new Promise(resolve => setImmediate(resolve));
+  tree = completeHarness.render();
+
+  assert.equal(completeHarness.calls.completeAt80.length, 1);
+  assert.equal(completeHarness.calls.confirm.length, 0);
+  const flattened = textContent(tree).join(' ').replace(/\s+/g, ' ');
+  assert.ok(flattened.includes('Aucune action en cours pour le moment sur cette étape'));
+  findButton(tree, 'Proposer la prochaine action');
+  findButton(tree, 'Créer une action manuellement');
+});
+
+test('roadmap shows completed state when all steps are Terminée and exposes IdeaReviewPanel entries outside session', () => {
+  const completedHarness = createHarness({
+    0: [{ ...currentStep, status: 'Terminée' }],
+    1: 100,
+    17: null,
+  });
+  let tree = completedHarness.render();
+  const completedText = textContent(tree).join(' ').replace(/\s+/g, ' ');
+  assert.ok(completedText.includes('Parcours d’étapes achevé'));
+  assert.equal(completedText.includes('Proposer la prochaine action'), false);
+
+  const ideasHarness = createHarness({
+    45: [
+      {
+        id: 'idea-p1',
+        project_id: currentStep.project_id,
+        content: 'Idée en attente 1',
+        status: 'En attente',
+        integrated_step_id: null,
+        created_at: '2026-12-05T10:00:00Z',
+        updated_at: '2026-12-05T10:00:00Z',
+      },
+      {
+        id: 'idea-a1',
+        project_id: currentStep.project_id,
+        content: 'Idée archivée 1',
+        status: 'Mise de côté',
+        integrated_step_id: null,
+        created_at: '2026-12-05T09:00:00Z',
+        updated_at: '2026-12-05T09:30:00Z',
+      },
+    ],
+  });
+  tree = ideasHarness.render();
+  findButton(tree, 'Idées mises de côté (1)');
+  findButton(tree, 'Examiner les idées en attente (1)').props.onPress();
+  tree = ideasHarness.render();
+  assert.ok(
+    (function hasPanel(node) {
+      if (!node || typeof node !== 'object') return false;
+      if (Array.isArray(node)) return node.some(hasPanel);
+      if ((node.type?.default ?? node.type) === 'IdeaReviewPanel') return true;
+      return hasPanel(node.props?.children);
+    })(tree),
+  );
 });

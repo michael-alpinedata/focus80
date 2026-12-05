@@ -195,6 +195,11 @@ function createRenderer(proposals = [], databaseOptions = {}) {
     },
     '../lib/project-actions': projectActions,
     '../lib/project-steps': projectSteps,
+    '../lib/project-ideas': {
+      loadProjectIdeas: async () => [],
+    },
+    './IdeaReviewPanel': { default: 'IdeaReviewPanel' },
+    './WorkSessionScreen': { default: 'WorkSessionScreen' },
     'react/jsx-runtime': {
       jsx: (type, props, key) => ({ type, props: { ...props, key } }),
       jsxs: (type, props, key) => ({ type, props: { ...props, key } }),

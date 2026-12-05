@@ -402,6 +402,7 @@ export default function ProjectsScreen({ client, onBack }: Props) {
           {selected.status === 'Actif' ? (
             <ProjectRoadmap
               client={client}
+              onSwitchProject={() => setSelected(undefined)}
               projectId={selected.id}
               projectTitle={selected.title}
               projectDescription={selected.description}
