@@ -6,11 +6,20 @@ export interface SupabasePublicConfig {
   anonKey: string;
 }
 
+const runtimeEnv = (
+  globalThis as { __FOCUS80_ENV__?: Record<string, string | undefined> }
+).__FOCUS80_ENV__;
+
 export function getSupabasePublicConfig(
   env: Record<string, string | undefined>,
+  runtime: Record<string, string | undefined> | undefined = runtimeEnv,
 ): SupabasePublicConfig {
-  const url = env.EXPO_PUBLIC_SUPABASE_URL?.trim();
-  const anonKey = env.EXPO_PUBLIC_SUPABASE_ANON_KEY?.trim();
+  const url =
+    runtime?.EXPO_PUBLIC_SUPABASE_URL?.trim() ||
+    env.EXPO_PUBLIC_SUPABASE_URL?.trim();
+  const anonKey =
+    runtime?.EXPO_PUBLIC_SUPABASE_ANON_KEY?.trim() ||
+    env.EXPO_PUBLIC_SUPABASE_ANON_KEY?.trim();
   const missing = [
     !url ? 'EXPO_PUBLIC_SUPABASE_URL' : null,
     !anonKey ? 'EXPO_PUBLIC_SUPABASE_ANON_KEY' : null,
