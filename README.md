@@ -2,17 +2,15 @@
 
 Focus80 is a personal, AI-assisted mobile and web application that helps people make sustained progress on important projects without cognitive overload or guilt. It acts as a benevolent co-pilot that turns goals into progressive roadmaps, presents only the next relevant action, and adapts recommendations to the user's physical energy and mental state.
 
-The V1 experience includes guided project creation, adaptive energy check-ins, one-at-a-time action generation, an 80% done definition of success, focus sessions, idea capture, project progress tracking, and a manageable AI memory. The app is intended for people who experience ADHD traits or difficulties with concentration, prioritization, action initiation, perfectionism, and cognitive overload.
+The V1 application includes guided project creation, adaptive home modes (Action, Daily View, AI Assistant), energy check-ins with rest-day adaptation, one-at-a-time action generation, an 80% done definition of success, focus timer sessions, idea capture and review, roadmap revisions and closure reviews, continuous project cycles, a personal dashboard, local-first voice dictation and speech playback, contextual notifications, and full user memory control. The app is designed for people who experience ADHD traits or difficulties with concentration, prioritization, action initiation, perfectionism, and cognitive overload.
 
-The project uses TypeScript, React Native, and Expo, with Supabase for PostgreSQL, authentication, and server-side AI functions.
-
-The current app is an Expo and TypeScript starter with a minimal initial screen; the Focus80 features described above are not implemented yet.
+The project uses TypeScript, React Native, and Expo, with Supabase for PostgreSQL (with Row Level Security), authentication, and the server-side `ai-gateway` Edge Function powered by Groq.
 
 ## Development
 
 ### Supabase setup
 
-1. Copy the environment example and enter only client-public Supabase values:
+1. Copy the environment example (or rename an existing `.env`) to `.env.local` and enter only client-public Supabase values:
 
    ```bash
    cp .env.example .env.local
@@ -25,7 +23,7 @@ The current app is an Expo and TypeScript starter with a minimal initial screen;
      `publishable` key.
 
    Never use a `service_role`, secret, database password, or administrator
-   token in an `EXPO_PUBLIC_*` variable or in Git. Local `.env` files are
+   token in an `EXPO_PUBLIC_*` variable or in Git. Local `.env*` files are
    ignored by Git.
 
 3. Start the app:
@@ -36,10 +34,34 @@ The current app is an Expo and TypeScript starter with a minimal initial screen;
    - Android directly: `npm run android`
    - iOS directly: `npm run ios`
 
-Expo will fail at startup when either public variable is absent or empty and
-will identify only the variable names; it does not print or log key values.
+   Note: native voice dictation uses `expo-speech-recognition` (configured in `app.json`) and requires an Expo development build on iOS/Android; web and text workflows work directly without a native build.
+
+Expo will fail at startup when either public variable is absent or empty and will identify only the variable names; it does not print or log key values.
+
+### Deploying backend & database (`focus80-dev`)
+
+Confirm your linked Supabase project ref (`gmsyrbxpgjvayuwdbcqt` for `focus80-dev` in `supabase/.temp/project-ref`), then:
+
+1. Push PostgreSQL migrations and RLS policies:
+
+   ```bash
+   npx supabase db push --remote
+   ```
+
+2. Configure the server-only Groq API key for Edge Functions:
+
+   ```bash
+   npx supabase secrets set GROQ_API_KEY="your_groq_api_key"
+   ```
+
+3. Deploy the `ai-gateway` Edge Function (17 routes documented in `_docs/ai-integration.md`):
+
+   ```bash
+   npx supabase functions deploy ai-gateway
+   ```
 
 ### Commands
 
 - `npm install` installs dependencies.
-- `npm test` runs the test suite.
+- `npm test` runs the Node test suite (`tests/*.test.cjs`).
+- `npx supabase test db` runs the PostgreSQL pgTAP RLS & function test suite (`supabase/tests/*.sql`) in CI / environments with Docker.
