@@ -23,6 +23,8 @@ import LifeDomainsScreen from './components/LifeDomainsScreen';
 import ProjectsScreen from './components/ProjectsScreen';
 import EnergyCheckInsScreen from './components/EnergyCheckInsScreen';
 import CheckInPrompt from './components/CheckInPrompt';
+import AppNavigation, { type NavTab } from './components/AppNavigation';
+import HomeScreen from './components/HomeScreen';
 import {
   dismissCheckInPrompt,
   shouldPromptForCheckIn,
@@ -45,6 +47,13 @@ export default function App() {
   const [checkInsVisible, setCheckInsVisible] = useState(false);
   const [checkInPromptVisible, setCheckInPromptVisible] = useState(false);
   const operation = useRef(0);
+  const [activeTab, setActiveTab] = useState<NavTab>('home');
+  const [selectedProjectId, setSelectedProjectId] = useState<string | undefined>(
+    undefined,
+  );
+  const [projectCreateMode, setProjectCreateMode] = useState<
+    'none' | 'guided' | 'manual'
+  >('none');
 
   useEffect(() => {
     let active = true;
@@ -273,7 +282,32 @@ export default function App() {
     );
   }
 
+  const handleSelectNavTab = (tab: NavTab) => {
+    setCheckInsVisible(false);
+    setDomainsVisible(false);
+    setProjectsVisible(tab === 'projects');
+    setSelectedProjectId(undefined);
+    setProjectCreateMode('none');
+    setActiveTab(tab);
+  };
+
+  const openProjectsView = (
+    projectId?: string,
+    createMode: 'none' | 'guided' | 'manual' = 'none',
+  ) => {
+    setCheckInsVisible(false);
+    setDomainsVisible(false);
+    setSelectedProjectId(projectId);
+    setProjectCreateMode(createMode);
+    setProjectsVisible(true);
+    setActiveTab('projects');
+  };
+
   if (session) {
+    const navBar = (
+      <AppNavigation activeTab={activeTab} onSelectTab={handleSelectNavTab} />
+    );
+
     if (checkInsVisible) {
       return (
         <View style={styles.authenticatedScreen}>
@@ -284,20 +318,29 @@ export default function App() {
               onBack={() => setCheckInsVisible(false)}
             />
           </View>
+          {navBar}
           <StatusBar style="auto" />
         </View>
       );
     }
-    if (projectsVisible) {
+    if (projectsVisible || activeTab === 'projects') {
       return (
         <View style={styles.authenticatedScreen}>
           {checkInPrompt}
           <View style={styles.authenticatedContent}>
             <ProjectsScreen
               client={supabase}
-              onBack={() => setProjectsVisible(false)}
+              initialCreateMode={projectCreateMode}
+              initialSelectedProjectId={selectedProjectId}
+              onBack={() => {
+                setProjectsVisible(false);
+                setSelectedProjectId(undefined);
+                setProjectCreateMode('none');
+                setActiveTab('home');
+              }}
             />
           </View>
+          {navBar}
           <StatusBar style="auto" />
         </View>
       );
@@ -312,81 +355,144 @@ export default function App() {
               onBack={() => setDomainsVisible(false)}
             />
           </View>
+          {navBar}
+          <StatusBar style="auto" />
+        </View>
+      );
+    }
+    if (activeTab === 'dashboard') {
+      return (
+        <View style={styles.authenticatedScreen}>
+          {checkInPrompt}
+          <View style={styles.container}>
+            <Text style={styles.title}>Tableau de bord personnel</Text>
+            <Text style={styles.message}>
+              Suivi de progression et synthèses bienveillantes disponibles ici prochainement.
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => handleSelectNavTab('home')}
+              style={styles.secondaryButton}
+            >
+              <Text style={styles.secondaryButtonText}>Retour à l’accueil</Text>
+            </Pressable>
+          </View>
+          {navBar}
+          <StatusBar style="auto" />
+        </View>
+      );
+    }
+    if (activeTab === 'settings') {
+      return (
+        <View style={styles.authenticatedScreen}>
+          {checkInPrompt}
+          <View style={styles.container}>
+            <Text style={styles.title}>Réglages</Text>
+            <Text style={styles.message}>
+              Connecté avec {session.user.email}.
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setDomainsVisible(true)}
+              style={styles.secondaryButton}
+            >
+              <Text style={styles.secondaryButtonText}>Gérer mes domaines</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setCheckInsVisible(true)}
+              style={styles.secondaryButton}
+            >
+              <Text style={styles.secondaryButtonText}>Check-in énergie</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy}
+              onPress={logout}
+              style={[styles.button, busy && styles.disabledButton]}
+            >
+              <Text style={styles.buttonText}>
+                {busy ? 'Déconnexion…' : 'Se déconnecter'}
+              </Text>
+            </Pressable>
+          </View>
+          {navBar}
           <StatusBar style="auto" />
         </View>
       );
     }
 
     return (
-      <View style={styles.container}>
+      <View style={styles.authenticatedScreen}>
         {checkInPrompt}
-        <Text style={styles.title}>Focus80</Text>
-        <Text style={styles.message}>Vous êtes connecté avec {session.user.email}.</Text>
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => setDomainsVisible(true)}
-          style={styles.secondaryButton}
-        >
-          <Text style={styles.secondaryButtonText}>Gérer mes domaines</Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => setProjectsVisible(true)}
-          style={styles.secondaryButton}
-        >
-          <Text style={styles.secondaryButtonText}>Mes projets</Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => setCheckInsVisible(true)}
-          style={styles.secondaryButton}
-        >
-          <Text style={styles.secondaryButtonText}>Check-in énergie</Text>
-        </Pressable>
-        {profile ? (
-          <Text style={styles.message}>Votre profil est prêt.</Text>
-        ) : (
-          <Text accessibilityLiveRegion="polite" style={styles.error}>
-            {errorMessage || 'Votre profil est indisponible pour le moment.'}
-          </Text>
-        )}
-        {!profile && (
+        <View style={styles.quickAccessBar}>
           <Pressable
             accessibilityRole="button"
-            disabled={busy}
-            onPress={async () => {
-              setLoading(true);
-              try {
-                const restored = await restoreAuthSession(supabase);
-                setSession(restored.session);
-                setProfile(restored.profile);
-                setErrorMessage(restored.profileError ?? '');
-              } catch (error) {
-                setErrorMessage(getUserFacingAuthError('profile', error));
-              } finally {
-                setLoading(false);
-              }
-            }}
-            style={styles.secondaryButton}
+            onPress={() => setDomainsVisible(true)}
+            style={styles.quickAccessButton}
           >
-            <Text style={styles.secondaryButtonText}>Réessayer</Text>
+            <Text style={styles.quickAccessText}>Gérer mes domaines</Text>
           </Pressable>
-        )}
-        <Pressable
-          accessibilityRole="button"
-          disabled={busy}
-          onPress={logout}
-          style={[styles.button, busy && styles.disabledButton]}
-        >
-          <Text style={styles.buttonText}>
-            {busy ? 'Déconnexion…' : 'Se déconnecter'}
-          </Text>
-        </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => openProjectsView()}
+            style={styles.quickAccessButton}
+          >
+            <Text style={styles.quickAccessText}>Mes projets</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => setCheckInsVisible(true)}
+            style={styles.quickAccessButton}
+          >
+            <Text style={styles.quickAccessText}>Check-in énergie</Text>
+          </Pressable>
+        </View>
+        {!profile ? (
+          <View style={styles.profileWarningBox}>
+            <Text accessibilityLiveRegion="polite" style={styles.error}>
+              {errorMessage || 'Votre profil est indisponible pour le moment.'}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy}
+              onPress={async () => {
+                setLoading(true);
+                try {
+                  const restored = await restoreAuthSession(supabase);
+                  setSession(restored.session);
+                  setProfile(restored.profile);
+                  setErrorMessage(restored.profileError ?? '');
+                } catch (error) {
+                  setErrorMessage(getUserFacingAuthError('profile', error));
+                } finally {
+                  setLoading(false);
+                }
+              }}
+              style={styles.secondaryButton}
+            >
+              <Text style={styles.secondaryButtonText}>Réessayer</Text>
+            </Pressable>
+          </View>
+        ) : null}
         {profile && errorMessage ? (
           <Text accessibilityLiveRegion="polite" style={styles.error}>
             {errorMessage}
           </Text>
         ) : null}
+        <View style={styles.authenticatedContent}>
+          <HomeScreen
+            client={supabase}
+            forcedMode={activeTab === 'assistant' ? 'assistant' : undefined}
+            onOpenCheckIn={() => setCheckInsVisible(true)}
+            onOpenDomains={() => setDomainsVisible(true)}
+            onOpenProjects={(projectId) => openProjectsView(projectId)}
+            onStartGuidedProject={() => openProjectsView(undefined, 'guided')}
+            onStartManualProject={() => openProjectsView(undefined, 'manual')}
+            userId={session.user.id}
+          />
+        </View>
+        {navBar}
         <StatusBar style="auto" />
       </View>
     );
@@ -486,6 +592,36 @@ const styles = StyleSheet.create({
   },
   authenticatedContent: {
     flex: 1,
+  },
+  quickAccessBar: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    paddingBottom: 6,
+    borderBottomWidth: 1,
+    borderColor: '#e4ece7',
+    backgroundColor: '#f8fbf9',
+  },
+  quickAccessButton: {
+    minHeight: 36,
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+    borderRadius: 6,
+    backgroundColor: '#fff',
+    borderWidth: 1,
+    borderColor: '#d0dfd5',
+  },
+  quickAccessText: {
+    color: '#1f4d3a',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  profileWarningBox: {
+    alignItems: 'center',
+    paddingHorizontal: 16,
   },
   container: {
     flex: 1,

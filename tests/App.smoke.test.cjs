@@ -89,6 +89,12 @@ function renderApp(initialState = [], promptShouldShow = false) {
     if (specifier === './components/CheckInPrompt') {
       return { default: 'CheckInPrompt' };
     }
+    if (specifier === './components/AppNavigation') {
+      return { default: 'AppNavigation' };
+    }
+    if (specifier === './components/HomeScreen') {
+      return { default: 'HomeScreen' };
+    }
     if (specifier === './lib/check-in-prompts') {
       return {
         dismissCheckInPrompt: async () => {},
@@ -254,4 +260,31 @@ test('only app launch and foreground events evaluate the prompt, not ordinary na
     ),
   );
   assert.deepEqual(renderer.promptOpportunities, ['launch', 'foreground']);
+});
+
+test('signed-in app renders permanent AppNavigation and HomeScreen and switches to dashboard/settings', () => {
+  const renderer = renderApp([
+    { user: { id: 'user-a', email: 'user@example.test' } },
+    { id: 'user-a' },
+    false,
+  ]);
+  let screen = renderer.screen;
+  const nav = getRenderedNodes(screen).find(
+    (node) => node.type?.default === 'AppNavigation',
+  );
+  assert.ok(nav);
+  assert.ok(
+    getRenderedNodes(screen).some(
+      (node) => node.type?.default === 'HomeScreen',
+    ),
+  );
+
+  nav.props.onSelectTab('dashboard');
+  screen = renderer.screen;
+  assert.ok(getRenderedText(screen).includes('Tableau de bord personnel'));
+
+  nav.props.onSelectTab('settings');
+  screen = renderer.screen;
+  assert.ok(getRenderedText(screen).includes('Réglages'));
+  assert.ok(getRenderedText(screen).includes('Se déconnecter'));
 });
