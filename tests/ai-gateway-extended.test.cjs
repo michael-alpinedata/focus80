@@ -592,3 +592,42 @@ test('extended-context loader applies caller JWT RLS, filters soft-rejected cand
   assert.equal(recReady.promptData.candidates[0].domain_name, 'Travail');
   assert.equal(recReady.resolution.candidateMap['0'].project_id, PROJECT_ID);
 });
+
+test('hosted Edge Runtime paths without /functions/v1 prefix pass CORS preflight and allow x-client-info', async () => {
+  const { gateway } = createGatewayFixture({
+    providerContent: {
+      assistant_message: 'Quel est votre objectif ?',
+      proposal: null,
+    },
+  });
+
+  const preflight = await gateway(
+    new Request('https://ai-gateway.supabase.internal/ai-gateway/project-intake', {
+      method: 'OPTIONS',
+    }),
+  );
+  assert.equal(preflight.status, 204);
+  const allowHeaders = preflight.headers.get('access-control-allow-headers') ?? '';
+  assert.match(allowHeaders, /\bx-client-info\b/i);
+  assert.match(allowHeaders, /\bauthorization\b/i);
+  assert.match(allowHeaders, /\bapikey\b/i);
+
+  const post = await gateway(
+    new Request('https://ai-gateway.supabase.internal/ai-gateway/project-intake', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer valid-jwt',
+      },
+      body: JSON.stringify({ input: { message: 'Bonjour', history: [] } }),
+    }),
+  );
+  assert.equal(post.status, 200);
+
+  const badSuffix = await gateway(
+    new Request('https://ai-gateway.supabase.internal/ai-gateway/project-intake/extra', {
+      method: 'OPTIONS',
+    }),
+  );
+  assert.equal(badSuffix.status, 404);
+});
