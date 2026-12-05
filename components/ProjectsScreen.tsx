@@ -25,6 +25,20 @@ import {
   type IntakeMessage,
   type ProjectProposal,
 } from '../lib/project-intake';
+import { loadCombinedProjectProgress } from '../lib/project-progress';
+import {
+  loadTodayRestDay,
+  toLocalDateString,
+  type RestDayRecord,
+} from '../lib/project-recommendation';
+import {
+  applyRestRescheduleSelections,
+  requestRestDayReschedule,
+  type RestRescheduleResult,
+} from '../lib/project-roadmap-extensions';
+import { loadProjectSteps } from '../lib/project-steps';
+import ProjectCyclesPanel from './ProjectCyclesPanel';
+import ProjectHistoryPanel from './ProjectHistoryPanel';
 import ProjectRoadmap from './ProjectRoadmap';
 
 interface Props {
@@ -68,6 +82,14 @@ export default function ProjectsScreen({
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [progressByProject, setProgressByProject] = useState<
+    Record<string, number>
+  >({});
+  const [restDayToday, setRestDayToday] = useState<RestDayRecord | null>(null);
+  const [rescheduleProposal, setRescheduleProposal] =
+    useState<RestRescheduleResult | null>(null);
+  const [rescheduleBusy, setRescheduleBusy] = useState(false);
+  const [rescheduleError, setRescheduleError] = useState('');
 
   const refresh = async () => {
     setLoading(true);
@@ -78,6 +100,21 @@ export default function ProjectsScreen({
       ]);
       setProjects(nextProjects);
       setDomains(nextDomains);
+      if (typeof loadTodayRestDay === 'function') {
+        void loadTodayRestDay(client)
+          .then((nextRestDay) => setRestDayToday(nextRestDay))
+          .catch(() => setRestDayToday(null));
+      }
+      if (typeof loadCombinedProjectProgress === 'function' && nextProjects.length) {
+        void Promise.all(
+          nextProjects.map(async (proj) => [
+            proj.id,
+            await loadCombinedProjectProgress(client, proj.id).catch(() => 0),
+          ]),
+        ).then((entries) => {
+          setProgressByProject(Object.fromEntries(entries));
+        });
+      }
       if (initialSelectedProjectId) {
         const match = nextProjects.find((p) => p.id === initialSelectedProjectId);
         if (match) {
@@ -368,6 +405,66 @@ export default function ProjectsScreen({
     </>
   );
 
+  const requestRestReschedule = async () => {
+    if (!restDayToday || rescheduleBusy) return;
+    setRescheduleBusy(true);
+    setRescheduleError('');
+    try {
+      const activeList = projects.filter((p) => p.status === 'Actif');
+      const withSteps = await Promise.all(
+        activeList.map(async (project) => ({
+          project,
+          steps: await loadProjectSteps(client, project.id).catch(() => []),
+        })),
+      );
+      setRescheduleProposal(
+        await requestRestDayReschedule(
+          client,
+          restDayToday.rest_date || toLocalDateString(),
+          withSteps,
+        ),
+      );
+    } catch (err) {
+      setRescheduleError(
+        err instanceof Error
+          ? err.message
+          : 'Impossible de recalculer les échéances.',
+      );
+    } finally {
+      setRescheduleBusy(false);
+    }
+  };
+
+  const acceptRestReschedule = async () => {
+    if (!rescheduleProposal || rescheduleBusy) return;
+    setRescheduleBusy(true);
+    setRescheduleError('');
+    try {
+      await applyRestRescheduleSelections(client, rescheduleProposal.changes);
+      setRescheduleProposal(null);
+      await refresh();
+    } catch (err) {
+      setRescheduleError(
+        err instanceof Error
+          ? err.message
+          : 'Impossible d’appliquer ces nouvelles dates.',
+      );
+    } finally {
+      setRescheduleBusy(false);
+    }
+  };
+
+  const domainGroups = Array.from(
+    projects.reduce((map, project) => {
+      const domainName = project.life_domain?.name ?? 'Autre';
+      const existing = map.get(domainName) ?? { active: [], completed: [] };
+      if (project.status === 'Actif') existing.active.push(project);
+      else existing.completed.push(project);
+      map.set(domainName, existing);
+      return map;
+    }, new Map<string, { active: Project[]; completed: Project[] }>()),
+  );
+
   return (
     <View style={s.container}>
       <Pressable accessibilityRole="button" onPress={onBack}>
@@ -383,20 +480,103 @@ export default function ProjectsScreen({
           >
             <Text style={s.buttonText}>Créer un projet</Text>
           </Pressable>
+          {restDayToday && !rescheduleProposal ? (
+            <View style={s.card}>
+              <Text>Journée de repos enregistrée : vous pouvez réajuster les échéances concernées si besoin.</Text>
+              <Pressable
+                accessibilityRole="button"
+                disabled={rescheduleBusy}
+                onPress={() => void requestRestReschedule()}
+                style={s.button}
+              >
+                <Text style={s.buttonText}>
+                  {rescheduleBusy ? 'Calcul…' : 'Réajuster mes dates après repos'}
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
+          {rescheduleProposal ? (
+            <View style={s.card}>
+              <Text style={s.heading}>Réajustement proposé après repos</Text>
+              <Text>{rescheduleProposal.assistant_message}</Text>
+              {rescheduleProposal.changes.map((item) => (
+                <View key={item.project_id} style={{ marginTop: 8 }}>
+                  <Text style={s.label}>{item.project_title}</Text>
+                  {item.current_deadline ? (
+                    <Text>
+                      Échéance : {item.current_deadline} → {item.proposed_deadline ?? item.current_deadline}
+                    </Text>
+                  ) : null}
+                  {item.steps.map((st) => (
+                    <Text key={st.step_id}>
+                      {st.step_name} : {st.current_milestone} → {st.proposed_milestone ?? st.current_milestone}
+                    </Text>
+                  ))}
+                </View>
+              ))}
+              {rescheduleProposal.changes.length > 0 ? (
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={rescheduleBusy}
+                  onPress={() => void acceptRestReschedule()}
+                  style={s.button}
+                >
+                  <Text style={s.buttonText}>Accepter les nouvelles dates</Text>
+                </Pressable>
+              ) : null}
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setRescheduleProposal(null)}
+              >
+                <Text style={s.choice}>Conserver mes dates actuelles</Text>
+              </Pressable>
+            </View>
+          ) : null}
+          {rescheduleError ? (
+            <Text accessibilityLiveRegion="polite" style={s.error}>
+              {rescheduleError}
+            </Text>
+          ) : null}
           {loading ? (
             <ActivityIndicator accessibilityLabel="Chargement des projets" />
           ) : (
             <ScrollView accessibilityLabel="Liste des projets">
-              {projects.map((project) => (
-                <Pressable
-                  key={project.id}
-                  accessibilityRole="button"
-                  onPress={() => open(project)}
-                  style={s.card}
-                >
-                  <Text style={s.heading}>{project.title}</Text>
-                  <Text>{project.status}</Text>
-                </Pressable>
+              {domainGroups.map(([domainName, group]) => (
+                <View key={domainName} style={{ marginTop: 12 }}>
+                  <Text style={s.label}>{domainName}</Text>
+                  {group.active.map((project) => (
+                    <Pressable
+                      key={project.id}
+                      accessibilityRole="button"
+                      onPress={() => open(project)}
+                      style={s.card}
+                    >
+                      <Text style={s.heading}>{project.title}</Text>
+                      <Text>
+                        {project.status}
+                        {progressByProject[project.id] !== undefined
+                          ? ` • ${Math.round(progressByProject[project.id])} %`
+                          : ''}
+                      </Text>
+                    </Pressable>
+                  ))}
+                  {group.completed.map((project) => (
+                    <Pressable
+                      key={project.id}
+                      accessibilityRole="button"
+                      onPress={() => open(project)}
+                      style={s.card}
+                    >
+                      <Text style={s.heading}>{project.title}</Text>
+                      <Text>
+                        {project.status}
+                        {progressByProject[project.id] !== undefined
+                          ? ` • ${Math.round(progressByProject[project.id])} %`
+                          : ''}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
               ))}
               {!projects.length ? <Text>Aucun projet pour le moment.</Text> : null}
             </ScrollView>
@@ -421,11 +601,21 @@ export default function ProjectsScreen({
           {selected.status === 'Actif' ? (
             <ProjectRoadmap
               client={client}
+              onProjectUpdated={async () => {
+                await refresh();
+                setSelected(undefined);
+              }}
               onSwitchProject={() => setSelected(undefined)}
+              project={selected}
               projectId={selected.id}
               projectTitle={selected.title}
               projectDescription={selected.description}
             />
+          ) : (
+            <ProjectHistoryPanel client={client} projectId={selected.id} />
+          )}
+          {selected.type === 'Continu' && selected.status === 'Actif' ? (
+            <ProjectCyclesPanel client={client} projectId={selected.id} />
           ) : null}
           {error ? (
             <Text accessibilityLiveRegion="polite" style={s.error}>

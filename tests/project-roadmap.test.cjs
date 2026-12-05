@@ -186,7 +186,17 @@ function createHarness(initialOverrides = {}, behavior = {}) {
     '../lib/project-ideas': {
       loadProjectIdeas: async () => (behavior.loadIdeas ? behavior.loadIdeas() : []),
     },
+    '../lib/project-progress': {
+      loadCombinedProjectProgress: async () => 62.5,
+    },
+    '../lib/project-roadmap-extensions': {
+      isProjectLongInterruptionEligible: () => false,
+    },
     './IdeaReviewPanel': { default: 'IdeaReviewPanel' },
+    './ProjectClosurePanel': { default: 'ProjectClosurePanel' },
+    './ProjectDeadlinesAndRevisionPanel': { default: 'ProjectDeadlinesAndRevisionPanel' },
+    './ProjectHistoryPanel': { default: 'ProjectHistoryPanel' },
+    './ProjectReprisePanel': { default: 'ProjectReprisePanel' },
     './WorkSessionScreen': { default: 'WorkSessionScreen' },
   };
   const loaded = { exports: {} };

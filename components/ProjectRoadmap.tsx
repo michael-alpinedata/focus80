@@ -40,15 +40,24 @@ import {
   type ProjectAction,
 } from '../lib/project-actions';
 import { loadProjectIdeas, type ProjectIdea } from '../lib/project-ideas';
+import { loadCombinedProjectProgress } from '../lib/project-progress';
+import { isProjectLongInterruptionEligible } from '../lib/project-roadmap-extensions';
+import type { Project } from '../lib/projects';
 import IdeaReviewPanel from './IdeaReviewPanel';
+import ProjectClosurePanel from './ProjectClosurePanel';
+import ProjectDeadlinesAndRevisionPanel from './ProjectDeadlinesAndRevisionPanel';
+import ProjectHistoryPanel from './ProjectHistoryPanel';
+import ProjectReprisePanel from './ProjectReprisePanel';
 import WorkSessionScreen from './WorkSessionScreen';
 
 interface Props {
   client: Pick<SupabaseClient, 'from' | 'rpc' | 'functions'>;
   projectId: string;
+  project?: Project;
   projectTitle?: string;
   projectDescription?: string;
   onSwitchProject?: () => void;
+  onProjectUpdated?: () => void | Promise<void>;
 }
 
 type DecompositionLevel = {
@@ -73,9 +82,11 @@ function historyContent(value: string): string {
 export default function ProjectRoadmap({
   client,
   projectId,
+  project,
   projectTitle = '',
   projectDescription = '',
   onSwitchProject,
+  onProjectUpdated,
 }: Props) {
   const [steps, setSteps] = useState<ProjectStep[]>([]);
   const [progress, setProgress] = useState<number | null>(null);
@@ -130,6 +141,9 @@ export default function ProjectRoadmap({
   const [ideaReviewTab, setIdeaReviewTab] = useState<'pending' | 'archived'>('pending');
   const [proactiveReexamineIdea, setProactiveReexamineIdea] =
     useState<ProjectIdea | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [closureOpen, setClosureOpen] = useState(false);
+  const [repriseDismissed, setRepriseDismissed] = useState(false);
 
   const refreshIdeas = useCallback(async (): Promise<ProjectIdea[]> => {
     if (typeof loadProjectIdeas !== 'function') return [];
@@ -156,7 +170,11 @@ export default function ProjectRoadmap({
       setIdeas(nextIdeas);
       setActionsLoaded(true);
       try {
-        setProgress(await loadProjectProgress(client, projectId));
+        if (typeof loadCombinedProjectProgress === 'function') {
+          setProgress(await loadCombinedProjectProgress(client, projectId));
+        } else {
+          setProgress(await loadProjectProgress(client, projectId));
+        }
       } catch (e) {
         setError(e instanceof Error ? e.message : 'Impossible de charger la progression.');
       }
@@ -772,10 +790,30 @@ export default function ProjectRoadmap({
     );
   }
 
+  const showReprise =
+    Boolean(project) &&
+    !repriseDismissed &&
+    typeof isProjectLongInterruptionEligible === 'function' &&
+    isProjectLongInterruptionEligible(project as Project);
+
   return (
     <View style={styles.box}>
       <Text style={styles.heading}>Parcours du projet</Text>
       {progress !== null ? <Text>Progression : {Math.round(progress)} %</Text> : null}
+      {showReprise && project ? (
+        <ProjectReprisePanel
+          activeAction={activeAction}
+          client={client}
+          onAdoptedAction={async () => {
+            setRepriseDismissed(true);
+            await refresh();
+          }}
+          onDismiss={() => setRepriseDismissed(true)}
+          progress={progress}
+          project={project}
+          steps={steps}
+        />
+      ) : null}
       {!aiMode ? (
         <Pressable accessibilityRole="button" onPress={() => open()}>
           <Text>Ajouter une étape</Text>
@@ -792,7 +830,10 @@ export default function ProjectRoadmap({
         <ScrollView accessibilityLabel="Parcours du projet">
           {steps.map((step, index) => (
             <View key={step.id} style={styles.step}>
-              <Text style={styles.title}>{step.name} — {step.status}</Text>
+              <Text style={styles.title}>
+                {step.status === 'Terminée' ? '[✓] ' : step.status === 'En cours' ? '[→] ' : '[○] '}
+                {step.name} — {step.status}
+              </Text>
               {step.description ? <Text>{step.description}</Text> : null}
               {step.milestone_date ? <Text>Jalon : {step.milestone_date}</Text> : null}
               <View style={styles.actions}>
@@ -871,6 +912,33 @@ export default function ProjectRoadmap({
               <Text>
                 Toutes les étapes de ce parcours sont terminées. Vous pourrez réaliser le bilan final avant de clôturer ce projet.
               </Text>
+              {project && project.status === 'Actif' && !closureOpen ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setClosureOpen(true)}
+                  style={styles.primaryButton}
+                >
+                  <Text style={styles.primaryButtonText}>
+                    Faire le bilan final et clôturer
+                  </Text>
+                </Pressable>
+              ) : null}
+              {project && closureOpen ? (
+                <ProjectClosurePanel
+                  client={client}
+                  onAdjusted={async () => {
+                    setClosureOpen(false);
+                    await refresh();
+                  }}
+                  onClosed={async () => {
+                    setClosureOpen(false);
+                    if (onProjectUpdated) await onProjectUpdated();
+                  }}
+                  onKeepActive={() => setClosureOpen(false)}
+                  project={project}
+                  steps={steps}
+                />
+              ) : null}
             </View>
           ) : currentStep ? (
             <>
@@ -1365,6 +1433,29 @@ export default function ProjectRoadmap({
           projectId={projectId}
           steps={steps}
         />
+      ) : null}
+      {project && project.status === 'Actif' && steps.length > 0 ? (
+        <ProjectDeadlinesAndRevisionPanel
+          client={client}
+          onUpdated={async () => {
+            await refresh();
+            if (onProjectUpdated) await onProjectUpdated();
+          }}
+          project={project}
+          steps={steps}
+        />
+      ) : null}
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => setHistoryOpen(current => !current)}
+        style={styles.secondaryButton}
+      >
+        <Text>
+          {historyOpen ? 'Masquer l’historique du projet' : 'Voir l’historique du projet'}
+        </Text>
+      </Pressable>
+      {historyOpen ? (
+        <ProjectHistoryPanel client={client} projectId={projectId} />
       ) : null}
       {error ? <Text accessibilityLiveRegion="polite">{error}</Text> : null}
     </View>

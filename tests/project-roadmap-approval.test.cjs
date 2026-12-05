@@ -198,7 +198,17 @@ function createRenderer(proposals = [], databaseOptions = {}) {
     '../lib/project-ideas': {
       loadProjectIdeas: async () => [],
     },
+    '../lib/project-progress': {
+      loadCombinedProjectProgress: async () => 0,
+    },
+    '../lib/project-roadmap-extensions': {
+      isProjectLongInterruptionEligible: () => false,
+    },
     './IdeaReviewPanel': { default: 'IdeaReviewPanel' },
+    './ProjectClosurePanel': { default: 'ProjectClosurePanel' },
+    './ProjectDeadlinesAndRevisionPanel': { default: 'ProjectDeadlinesAndRevisionPanel' },
+    './ProjectHistoryPanel': { default: 'ProjectHistoryPanel' },
+    './ProjectReprisePanel': { default: 'ProjectReprisePanel' },
     './WorkSessionScreen': { default: 'WorkSessionScreen' },
     'react/jsx-runtime': {
       jsx: (type, props, key) => ({ type, props: { ...props, key } }),
