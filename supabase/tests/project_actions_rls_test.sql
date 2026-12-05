@@ -4,7 +4,7 @@
 begin;
 set local search_path = extensions, public, auth;
 
-select plan(37);
+select plan(38);
 
 insert into auth.users (id, email) values
   ('11111111-1111-1111-1111-111111111111', 'action-owner@example.test'),
@@ -277,11 +277,17 @@ select throws_ok(
   null,
   'the owner cannot create an action in another users project'
 );
-select throws_ok(
-  $$delete from public.project_actions$$,
-  '42501',
-  null,
-  'authenticated users cannot delete project actions'
+set local request.jwt.claim.sub = '22222222-2222-2222-2222-222222222222';
+select is_empty(
+  $$delete from public.project_actions
+    where id = '77777777-7777-7777-7777-777777777771' returning id$$,
+  'another user cannot delete an action in someone elses project'
+);
+set local request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+select isnt_empty(
+  $$delete from public.project_actions
+    where id = '77777777-7777-7777-7777-777777777772' returning id$$,
+  'owner can delete an action in their own project per memory control (#26)'
 );
 
 select ok(
@@ -300,14 +306,14 @@ select ok(
   'anon has no DELETE grant'
 );
 select ok(
-  not has_table_privilege('authenticated', 'public.project_actions', 'DELETE'),
-  'authenticated has no DELETE grant'
+  has_table_privilege('authenticated', 'public.project_actions', 'DELETE'),
+  'authenticated has DELETE grant scoped by RLS (#26)'
 );
 select is(
   (select count(*) from pg_policy
     where polrelid = 'public.project_actions'::regclass and polcmd = 'd'),
-  0::bigint,
-  'the table has no DELETE policy'
+  1::bigint,
+  'the table has a strict owner-only DELETE policy (#26)'
 );
 
 set local role anon;
