@@ -1,6 +1,7 @@
 /// <reference lib="deno.ns" />
 
 import { createAiGateway } from "./logic.ts";
+import { createExtendedContextLoader } from "./extended-context.ts";
 import { createNextActionContextLoader } from "./next-action-context.ts";
 import { createReplacementContextLoader } from "./replace-action-context.ts";
 
@@ -32,6 +33,11 @@ const handler = createAiGateway({
     fetch,
   }),
   loadReplacementContext: createReplacementContextLoader({
+    supabaseUrl: supabaseUrl ?? "",
+    anonKey: supabaseAnonKey ?? "",
+    fetch,
+  }),
+  loadExtendedContext: createExtendedContextLoader({
     supabaseUrl: supabaseUrl ?? "",
     anonKey: supabaseAnonKey ?? "",
     fetch,
