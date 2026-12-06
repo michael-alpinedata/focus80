@@ -67,10 +67,10 @@ export default function DashboardScreen({ client, onBack }: Props) {
   };
 
   return (
-    <ScrollView contentContainerStyle={styles.container}>
+    <ScrollView style={styles.screen} contentContainerStyle={styles.container}>
       {onBack ? (
-        <Pressable accessibilityRole="button" onPress={onBack}>
-          <Text style={styles.link}>Retour</Text>
+        <Pressable accessibilityRole="button" onPress={onBack} style={styles.backButton}>
+          <Text style={styles.backButtonText}>Retour</Text>
         </Pressable>
       ) : null}
       <Text style={styles.title}>Tableau de bord personnel</Text>
@@ -111,14 +111,20 @@ export default function DashboardScreen({ client, onBack }: Props) {
                 Aucun projet pour le moment. Commencez à votre rythme.
               </Text>
             ) : (
-              metrics.projects.map((proj) => (
-                <View key={proj.projectId} style={styles.projectRow}>
-                  <Text style={styles.projectTitle}>{proj.title}</Text>
-                  <Text style={styles.meta}>
-                    {proj.domainName} • {proj.status} • {proj.progressPercent} %
-                  </Text>
-                </View>
-              ))
+              metrics.projects.map((proj) => {
+                const clampedPercent = Math.max(0, Math.min(100, Math.round(proj.progressPercent)));
+                return (
+                  <View key={proj.projectId} style={styles.projectRow}>
+                    <Text style={styles.projectTitle}>{proj.title}</Text>
+                    <Text style={styles.meta}>
+                      {proj.domainName} • {proj.status} • {proj.progressPercent} %
+                    </Text>
+                    <View style={styles.progressTrack}>
+                      <View style={[styles.progressFill, { width: `${clampedPercent}%` }]} />
+                    </View>
+                  </View>
+                );
+              })
             )}
           </View>
 
@@ -177,43 +183,74 @@ export default function DashboardScreen({ client, onBack }: Props) {
 }
 
 const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: '#F4F6F1',
+  },
   container: {
     width: '100%',
-    maxWidth: 520,
+    maxWidth: 680,
     alignSelf: 'center',
     padding: 20,
     paddingBottom: 32,
   },
-  link: { color: '#1f4d3a', fontWeight: '600', marginBottom: 8 },
-  title: { fontSize: 24, fontWeight: '700', color: '#222' },
-  subtitle: { fontSize: 14, color: '#555', marginTop: 4, marginBottom: 14 },
-  card: {
-    padding: 14,
-    borderRadius: 8,
+  backButton: {
+    alignSelf: 'flex-start',
+    minHeight: 38,
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 999,
     borderWidth: 1,
-    borderColor: '#dde5df',
-    backgroundColor: '#fff',
+    borderColor: '#CED9D1',
+    backgroundColor: '#F6FAF7',
+    marginBottom: 10,
+  },
+  backButtonText: { color: '#1B4D3E', fontWeight: '600', fontSize: 14 },
+  title: { fontSize: 24, fontWeight: '700', color: '#16231D' },
+  subtitle: { fontSize: 14, color: '#52635A', marginTop: 4, marginBottom: 14, lineHeight: 20 },
+  card: {
+    padding: 18,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#DCE5DC',
+    backgroundColor: '#FFFFFF',
     marginBottom: 12,
   },
-  sectionTitle: { fontSize: 16, fontWeight: '700', color: '#1f4d3a' },
-  body: { fontSize: 14, color: '#333', marginTop: 6 },
-  meta: { fontSize: 13, color: '#555', marginTop: 3 },
-  projectRow: { paddingVertical: 6, borderBottomWidth: 1, borderColor: '#eee' },
-  projectTitle: { fontSize: 15, fontWeight: '600', color: '#222' },
+  sectionTitle: { fontSize: 16, fontWeight: '700', color: '#1B4D3E' },
+  body: { fontSize: 14, color: '#2A3A32', marginTop: 6, lineHeight: 20 },
+  meta: { fontSize: 13, color: '#52635A', marginTop: 3 },
+  projectRow: { paddingVertical: 10, borderBottomWidth: 1, borderColor: '#E7EEE8' },
+  projectTitle: { fontSize: 15, fontWeight: '600', color: '#16231D' },
+  progressTrack: {
+    height: 8,
+    borderRadius: 999,
+    backgroundColor: '#E3EBE5',
+    overflow: 'hidden',
+    marginTop: 8,
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: 999,
+    backgroundColor: '#1B4D3E',
+  },
   primaryButton: {
-    minHeight: 42,
-    borderRadius: 6,
-    backgroundColor: '#1f4d3a',
+    minHeight: 46,
+    borderRadius: 12,
+    backgroundColor: '#1B4D3E',
     justifyContent: 'center',
     alignItems: 'center',
+    paddingHorizontal: 16,
     marginTop: 10,
   },
-  primaryText: { color: '#fff', fontWeight: '600' },
+  primaryText: { color: '#FFFFFF', fontWeight: '700', fontSize: 15 },
   insightsBox: {
-    marginTop: 10,
-    padding: 10,
-    borderRadius: 6,
-    backgroundColor: '#f3f8f4',
+    marginTop: 12,
+    padding: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#DCE5DC',
+    backgroundColor: '#F3F8F4',
   },
-  error: { color: '#a11', marginTop: 8 },
+  error: { color: '#9B2C2C', marginTop: 8 },
 });

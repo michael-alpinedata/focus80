@@ -81,9 +81,9 @@ export default function MemoryControlScreen({ client, userId, onBack }: Props) {
   };
 
   return (
-    <ScrollView contentContainerStyle={styles.container}>
-      <Pressable accessibilityRole="button" onPress={onBack}>
-        <Text style={styles.link}>Retour aux réglages</Text>
+    <ScrollView style={styles.screen} contentContainerStyle={styles.container}>
+      <Pressable accessibilityRole="button" onPress={onBack} style={styles.backButton}>
+        <Text style={styles.backButtonText}>Retour aux réglages</Text>
       </Pressable>
       <Text style={styles.title}>Mémoire durable & contrôle</Text>
       <Text style={styles.subtitle}>
@@ -135,8 +135,9 @@ export default function MemoryControlScreen({ client, userId, onBack }: Props) {
                         setEditingKey(`project:${p.id}`);
                         setEditValue(p.title);
                       }}
+                      style={styles.pillButton}
                     >
-                      <Text style={styles.link}>Corriger</Text>
+                      <Text style={styles.pillButtonText}>Corriger</Text>
                     </Pressable>
                     {confirmDeleteProjectId === p.id ? (
                       <Pressable
@@ -144,6 +145,7 @@ export default function MemoryControlScreen({ client, userId, onBack }: Props) {
                         onPress={() =>
                           void runAction(() => deleteMemoryProject(client, p.id))
                         }
+                        style={styles.dangerPill}
                       >
                         <Text style={styles.danger}>Confirmer la suppression</Text>
                       </Pressable>
@@ -151,6 +153,7 @@ export default function MemoryControlScreen({ client, userId, onBack }: Props) {
                       <Pressable
                         accessibilityRole="button"
                         onPress={() => setConfirmDeleteProjectId(p.id)}
+                        style={styles.dangerPill}
                       >
                         <Text style={styles.danger}>Supprimer</Text>
                       </Pressable>
@@ -196,14 +199,16 @@ export default function MemoryControlScreen({ client, userId, onBack }: Props) {
                         setEditingKey(`action:${a.id}`);
                         setEditValue(a.title);
                       }}
+                      style={styles.pillButton}
                     >
-                      <Text style={styles.link}>Corriger</Text>
+                      <Text style={styles.pillButtonText}>Corriger</Text>
                     </Pressable>
                     <Pressable
                       accessibilityRole="button"
                       onPress={() =>
                         void runAction(() => deleteMemoryAction(client, a.id))
                       }
+                      style={styles.dangerPill}
                     >
                       <Text style={styles.danger}>Supprimer</Text>
                     </Pressable>
@@ -253,14 +258,16 @@ export default function MemoryControlScreen({ client, userId, onBack }: Props) {
                         setEditingKey(`refusal:${a.id}`);
                         setEditValue(a.rejection_reason ?? '');
                       }}
+                      style={styles.pillButton}
                     >
-                      <Text style={styles.link}>Corriger le motif</Text>
+                      <Text style={styles.pillButtonText}>Corriger le motif</Text>
                     </Pressable>
                     <Pressable
                       accessibilityRole="button"
                       onPress={() =>
                         void runAction(() => deleteMemoryAction(client, a.id))
                       }
+                      style={styles.dangerPill}
                     >
                       <Text style={styles.danger}>Supprimer</Text>
                     </Pressable>
@@ -316,8 +323,9 @@ export default function MemoryControlScreen({ client, userId, onBack }: Props) {
                         setEditingKey(`fb:${fb.id}`);
                         setEditValue(fb.reason ?? '');
                       }}
+                      style={styles.pillButton}
                     >
-                      <Text style={styles.link}>Corriger</Text>
+                      <Text style={styles.pillButtonText}>Corriger</Text>
                     </Pressable>
                     <Pressable
                       accessibilityRole="button"
@@ -326,6 +334,7 @@ export default function MemoryControlScreen({ client, userId, onBack }: Props) {
                           deleteMemoryRecommendationFeedback(client, fb.id),
                         )
                       }
+                      style={styles.dangerPill}
                     >
                       <Text style={styles.danger}>Supprimer ce retour</Text>
                     </Pressable>
@@ -370,14 +379,16 @@ export default function MemoryControlScreen({ client, userId, onBack }: Props) {
                         setEditingKey(`idea:${idea.id}`);
                         setEditValue(idea.content);
                       }}
+                      style={styles.pillButton}
                     >
-                      <Text style={styles.link}>Corriger</Text>
+                      <Text style={styles.pillButtonText}>Corriger</Text>
                     </Pressable>
                     <Pressable
                       accessibilityRole="button"
                       onPress={() =>
                         void runAction(() => deleteMemoryIdea(client, idea.id))
                       }
+                      style={styles.dangerPill}
                     >
                       <Text style={styles.danger}>Supprimer</Text>
                     </Pressable>
@@ -401,6 +412,7 @@ export default function MemoryControlScreen({ client, userId, onBack }: Props) {
                   onPress={() =>
                     void runAction(() => deleteMemoryCheckIn(client, ci.id))
                   }
+                  style={styles.dangerPill}
                 >
                   <Text style={styles.danger}>Supprimer</Text>
                 </Pressable>
@@ -438,47 +450,88 @@ export default function MemoryControlScreen({ client, userId, onBack }: Props) {
 }
 
 const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: '#F4F6F1',
+  },
   container: {
     width: '100%',
-    maxWidth: 520,
+    maxWidth: 680,
     alignSelf: 'center',
     padding: 20,
     paddingBottom: 32,
   },
-  title: { fontSize: 22, fontWeight: '700', color: '#222', marginTop: 8 },
-  subtitle: { fontSize: 14, color: '#555', marginTop: 4, marginBottom: 12 },
-  section: {
-    padding: 12,
-    borderRadius: 8,
+  backButton: {
+    alignSelf: 'flex-start',
+    minHeight: 38,
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 999,
     borderWidth: 1,
-    borderColor: '#dde5df',
-    backgroundColor: '#fff',
+    borderColor: '#CED9D1',
+    backgroundColor: '#F6FAF7',
+    marginBottom: 8,
+  },
+  backButtonText: { color: '#1B4D3E', fontWeight: '600', fontSize: 14 },
+  title: { fontSize: 22, fontWeight: '700', color: '#16231D', marginTop: 4 },
+  subtitle: { fontSize: 14, color: '#52635A', marginTop: 4, marginBottom: 12, lineHeight: 20 },
+  section: {
+    padding: 16,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#DCE5DC',
+    backgroundColor: '#FFFFFF',
     marginBottom: 12,
   },
-  sectionTitle: { fontSize: 15, fontWeight: '700', color: '#1f4d3a' },
-  item: { paddingVertical: 8, borderBottomWidth: 1, borderColor: '#eee' },
-  itemTitle: { fontSize: 14, fontWeight: '600', color: '#222' },
-  meta: { fontSize: 13, color: '#555', marginTop: 4 },
-  row: { flexDirection: 'row', gap: 14, marginTop: 6 },
-  link: { color: '#1f4d3a', fontWeight: '600', fontSize: 14 },
-  danger: { color: '#a11', fontWeight: '600', fontSize: 14 },
-  input: {
-    minHeight: 40,
+  sectionTitle: { fontSize: 15, fontWeight: '700', color: '#1B4D3E' },
+  item: { paddingVertical: 10, borderBottomWidth: 1, borderColor: '#E7EEE8' },
+  itemTitle: { fontSize: 14, fontWeight: '600', color: '#16231D' },
+  meta: { fontSize: 13, color: '#52635A', marginTop: 4 },
+  row: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 8 },
+  pillButton: {
+    minHeight: 34,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
     borderWidth: 1,
-    borderColor: '#777',
-    borderRadius: 6,
-    paddingHorizontal: 10,
-    marginTop: 6,
+    borderColor: '#CED9D1',
+    backgroundColor: '#F6FAF7',
+  },
+  pillButtonText: { color: '#1B4D3E', fontWeight: '600', fontSize: 13 },
+  dangerPill: {
+    minHeight: 34,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#E5C3C3',
+    backgroundColor: '#FDF4F4',
+    alignSelf: 'flex-start',
+    marginTop: 4,
+  },
+  danger: { color: '#9B2C2C', fontWeight: '600', fontSize: 13 },
+  input: {
+    minHeight: 44,
+    borderWidth: 1.5,
+    borderColor: '#CED9D1',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    marginTop: 8,
+    color: '#16231D',
   },
   smallBtn: {
-    minHeight: 38,
-    borderRadius: 6,
-    backgroundColor: '#1f4d3a',
+    minHeight: 42,
+    borderRadius: 12,
+    backgroundColor: '#1B4D3E',
     justifyContent: 'center',
     alignItems: 'center',
     marginTop: 8,
-    paddingHorizontal: 10,
+    paddingHorizontal: 14,
   },
-  smallBtnText: { color: '#fff', fontWeight: '600', fontSize: 13 },
-  error: { color: '#a11', marginTop: 8 },
+  smallBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
+  error: { color: '#9B2C2C', marginTop: 8 },
 });
