@@ -35,58 +35,74 @@ export default function AppNavigation({
       accessibilityRole="tablist"
       style={styles.bar}
     >
-      {NAV_ITEMS.map((item) => {
-        const selected = activeTab === item.id;
-        return (
-          <Pressable
-            key={item.id}
-            accessibilityLabel={item.label}
-            accessibilityRole="tab"
-            accessibilityState={{ selected }}
-            onPress={() => onSelectTab(item.id)}
-            style={[styles.tab, selected && styles.selectedTab]}
-          >
-            <Text style={[styles.tabText, selected && styles.selectedTabText]}>
-              {item.label}
-            </Text>
-          </Pressable>
-        );
-      })}
+      <View style={styles.barInner}>
+        {NAV_ITEMS.map((item) => {
+          const selected = activeTab === item.id;
+          return (
+            <Pressable
+              key={item.id}
+              accessibilityLabel={item.label}
+              accessibilityRole="tab"
+              accessibilityState={{ selected }}
+              onPress={() => onSelectTab(item.id)}
+              style={[styles.tab, selected && styles.selectedTab]}
+            >
+              <Text style={[styles.tabText, selected && styles.selectedTabText]}>
+                {item.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   bar: {
+    borderTopWidth: 1,
+    borderColor: '#DCE5DC',
+    backgroundColor: '#FFFFFF',
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    shadowColor: '#132A1E',
+    shadowOpacity: 0.04,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: -2 },
+    elevation: 4,
+  },
+  barInner: {
+    width: '100%',
+    maxWidth: 880,
+    alignSelf: 'center',
     flexDirection: 'row',
     flexWrap: 'wrap',
-    justifyContent: 'space-around',
-    alignItems: 'center',
-    borderTopWidth: 1,
-    borderColor: '#d7e2db',
-    backgroundColor: '#fff',
-    paddingVertical: 6,
-    paddingHorizontal: 6,
-    gap: 4,
-  },
-  tab: {
-    minHeight: 44,
     justifyContent: 'center',
     alignItems: 'center',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 6,
+    gap: 6,
+  },
+  tab: {
+    minHeight: 42,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: '#F6FAF7',
+    borderWidth: 1,
+    borderColor: '#E1EAE2',
   },
   selectedTab: {
-    backgroundColor: '#eaf2ed',
+    backgroundColor: '#1B4D3E',
+    borderColor: '#1B4D3E',
   },
   tabText: {
     fontSize: 13,
-    color: '#444',
+    color: '#1B4D3E',
     fontWeight: '600',
   },
   selectedTabText: {
-    color: '#1f4d3a',
+    color: '#FFFFFF',
     fontWeight: '700',
   },
 });
