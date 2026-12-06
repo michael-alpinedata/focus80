@@ -385,10 +385,25 @@ export default function ProjectRoadmap({
     }
   };
 
-  const requestNextAction = async () => {
+  const QUICK_NEXT_ACTION_PROMPTS = [
+    'Action courte (5–10 min)',
+    'Facile pour démarrer',
+    'Concret à 80 %',
+  ];
+
+  const QUICK_ROADMAP_PROMPTS = [
+    'Parcours simple en 4 étapes',
+    'Version légère à 80 %',
+  ];
+
+  const requestNextAction = async (overrideMessage?: string) => {
     if (!currentStep || activeAction || nextActionProposal) return;
     setNextActionSaving(true);
     setError('');
+    const promptMessage =
+      typeof overrideMessage === 'string'
+        ? overrideMessage.trim()
+        : nextActionMessage.trim();
     try {
       const result = replacementPending
         ? await requestReplacementActionProposal(client, projectId, currentStep.id)
@@ -396,7 +411,7 @@ export default function ProjectRoadmap({
           client,
           projectId,
           currentStep.id,
-          nextActionMessage.trim() || undefined,
+          promptMessage || undefined,
         );
       setNextActionAssistantMessage(result.assistant_message);
       setNextActionProposal(result.proposal);
@@ -796,10 +811,21 @@ export default function ProjectRoadmap({
     typeof isProjectLongInterruptionEligible === 'function' &&
     isProjectLongInterruptionEligible(project as Project);
 
+  const roundedProgress = progress !== null ? Math.max(0, Math.min(100, Math.round(progress))) : null;
+
   return (
     <View style={styles.box}>
-      <Text style={styles.heading}>Parcours du projet</Text>
-      {progress !== null ? <Text>Progression : {Math.round(progress)} %</Text> : null}
+      <View style={styles.headerRow}>
+        <Text style={styles.heading}>Parcours du projet</Text>
+        {roundedProgress !== null ? (
+          <Text style={styles.progressBadge}>Progression : {roundedProgress} %</Text>
+        ) : null}
+      </View>
+      {roundedProgress !== null ? (
+        <View style={styles.progressTrack}>
+          <View style={[styles.progressFill, { width: `${roundedProgress}%` }]} />
+        </View>
+      ) : null}
       {showReprise && project ? (
         <ProjectReprisePanel
           activeAction={activeAction}
@@ -814,72 +840,27 @@ export default function ProjectRoadmap({
           steps={steps}
         />
       ) : null}
-      {!aiMode ? (
-        <Pressable accessibilityRole="button" onPress={() => open()}>
-          <Text>Ajouter une étape</Text>
-        </Pressable>
-      ) : null}
-      {!aiMode && !steps.length && !loading ? (
-        <Pressable accessibilityRole="button" onPress={startProposal}>
-          <Text>Proposer un parcours initial avec l’IA</Text>
-        </Pressable>
-      ) : null}
-      {loading ? (
-        <ActivityIndicator accessibilityLabel="Chargement du parcours" />
-      ) : (
-        <ScrollView accessibilityLabel="Parcours du projet">
-          {steps.map((step, index) => (
-            <View key={step.id} style={styles.step}>
-              <Text style={styles.title}>
-                {step.status === 'Terminée' ? '[✓] ' : step.status === 'En cours' ? '[→] ' : '[○] '}
-                {step.name} — {step.status}
-              </Text>
-              {step.description ? <Text>{step.description}</Text> : null}
-              {step.milestone_date ? <Text>Jalon : {step.milestone_date}</Text> : null}
-              <View style={styles.actions}>
-                <Pressable accessibilityRole="button" accessibilityLabel={`Monter ${step.name}`} onPress={() => void move(index, -1)}><Text>Monter</Text></Pressable>
-                <Pressable accessibilityRole="button" accessibilityLabel={`Descendre ${step.name}`} onPress={() => void move(index, 1)}><Text>Descendre</Text></Pressable>
-                <Pressable accessibilityRole="button" onPress={() => open(step)}><Text>Modifier</Text></Pressable>
-                {step.status !== 'Terminée' ? (
-                  <Pressable accessibilityRole="button" onPress={async () => {
-                    try {
-                      await completeProjectStep(client, step);
-                      await refresh();
-                    } catch (e) {
-                      setError(e instanceof Error ? e.message : 'Impossible de terminer cette étape.');
-                    }
-                  }}><Text>Terminer</Text></Pressable>
-                ) : null}
-              </View>
-            </View>
-          ))}
-          {!steps.length && !aiMode ? <Text>Aucune étape pour le moment.</Text> : null}
-        </ScrollView>
-      )}
-      {editing !== undefined ? (
-        <View>
-          <Text style={styles.heading}>{editing ? 'Modifier l’étape' : 'Nouvelle étape'}</Text>
-          <TextInput accessibilityLabel="Nom de l’étape" placeholder="Nom de l’étape" value={name} onChangeText={setName} style={styles.input} />
-          <TextInput accessibilityLabel="Description de l’étape (facultative)" placeholder="Description (facultative)" value={description} onChangeText={setDescription} style={styles.input} />
-          <TextInput accessibilityLabel="Jalon (AAAA-MM-JJ, facultatif)" placeholder="Jalon (AAAA-MM-JJ, facultatif)" value={milestone} onChangeText={setMilestone} style={styles.input} />
-          {statuses.map(value => <Pressable key={value} accessibilityRole="button" onPress={() => setStatus(value)}><Text>{status === value ? '✓ ' : ''}{value}</Text></Pressable>)}
-          <Pressable accessibilityRole="button" onPress={() => void save()}><Text>Enregistrer l’étape</Text></Pressable>
-          <Pressable accessibilityRole="button" onPress={() => setEditing(undefined)}><Text>Annuler</Text></Pressable>
-        </View>
-      ) : null}
+
       {activeAction ? (
-        <View>
+        <View style={styles.priorityCard}>
           <Text style={styles.heading}>Action actuelle</Text>
           {steps.find(step => step.id === activeAction.step_id) ? (
-            <Text>
+            <Text style={styles.stepContextBadge}>
               Étape associée : {steps.find(step => step.id === activeAction.step_id)?.name}
             </Text>
           ) : null}
-          <Text style={styles.title}>{activeAction.title}</Text>
-          {activeAction.description ? <Text>{activeAction.description}</Text> : null}
-          <Text>{activeAction.completion_criteria}</Text>
+          <Text style={styles.actionTitle}>{activeAction.title}</Text>
+          {activeAction.description ? (
+            <Text style={styles.body}>{activeAction.description}</Text>
+          ) : null}
+          <View style={styles.infoBox}>
+            <Text style={styles.infoLabel}>Critères à 80 % (DoD)</Text>
+            <Text style={styles.infoText}>{activeAction.completion_criteria}</Text>
+          </View>
           {activeAction.estimated_duration_minutes !== null ? (
-            <Text>Durée estimée : {activeAction.estimated_duration_minutes} min</Text>
+            <Text style={styles.metaText}>
+              Durée estimée : {activeAction.estimated_duration_minutes} min
+            </Text>
           ) : null}
           <Pressable
             accessibilityRole="button"
@@ -898,18 +879,19 @@ export default function ProjectRoadmap({
             onPress={() => void completeActiveActionDirectly()}
             style={styles.secondaryButton}
           >
-            <Text>
+            <Text style={styles.secondaryButtonText}>
               {actionCompleting ? 'Validation…' : 'Fait à 80 % — C’est suffisant !'}
             </Text>
           </Pressable>
         </View>
       ) : null}
+
       {!activeAction && actionsLoaded ? (
-        <View>
+        <View style={styles.priorityCard}>
           {allStepsCompleted ? (
-            <View style={styles.step}>
+            <View>
               <Text style={styles.heading}>Parcours d’étapes achevé</Text>
-              <Text>
+              <Text style={styles.body}>
                 Toutes les étapes de ce parcours sont terminées. Vous pourrez réaliser le bilan final avant de clôturer ce projet.
               </Text>
               {project && project.status === 'Actif' && !closureOpen ? (
@@ -944,28 +926,34 @@ export default function ProjectRoadmap({
             <>
               <Text style={styles.heading}>Prochaine action pour {currentStep.name}</Text>
               {!nextActionProposal && !currentDecomposition && !manualActionOpen ? (
-                <Text>
-                  Aucune action en cours pour le moment sur cette étape. Vous pouvez demander une proposition à l’IA, créer une action manuellement sans IA, ou rester sur cette étape.
+                <Text style={styles.body}>
+                  Aucune action en cours pour le moment sur cette étape. Lancez une proposition IA en 1 clic ou créez une action manuellement.
                 </Text>
               ) : null}
               {currentDecomposition ? (
                 <View>
                   {currentDecomposition.assistantMessage ? (
-                    <Text>{currentDecomposition.assistantMessage}</Text>
+                    <View style={styles.infoBox}>
+                      <Text style={styles.infoText}>{currentDecomposition.assistantMessage}</Text>
+                    </View>
                   ) : null}
-                  <Text>Actions plus petites proposées pour {currentStep.name}</Text>
+                  <Text style={styles.subheading}>Actions plus petites proposées pour {currentStep.name}</Text>
                   {currentDecomposition.actions.map((item, index) => {
                     const isSelected = selectedDecomposedIndex === index;
                     return (
-                      <View key={`decomposed-${index}`} style={styles.step}>
+                      <View
+                        key={`decomposed-${index}`}
+                        style={[styles.choiceCard, isSelected && styles.choiceCardSelected]}
+                      >
                         <Pressable
                           accessibilityLabel={`Choisir l’action proposée ${index + 1} : ${item.title}`}
                           accessibilityRole="button"
                           accessibilityState={{ selected: isSelected }}
                           disabled={nextActionSaving}
                           onPress={() => selectDecomposedAction(index)}
+                          style={styles.choiceTrigger}
                         >
-                          <Text style={styles.title}>
+                          <Text style={[styles.choiceTitle, isSelected && styles.choiceTitleSelected]}>
                             {isSelected ? '✓ ' : ''}{item.title}
                           </Text>
                         </Pressable>
@@ -988,46 +976,58 @@ export default function ProjectRoadmap({
                             />
                           </>
                         ) : item.description ? (
-                          <Text>{item.description}</Text>
+                          <Text style={styles.body}>{item.description}</Text>
                         ) : null}
-                        <Text>{item.completion_criteria}</Text>
+                        <View style={styles.infoBox}>
+                          <Text style={styles.infoText}>{item.completion_criteria}</Text>
+                        </View>
                         {item.estimated_duration_minutes !== undefined ? (
-                          <Text>Durée estimée : {item.estimated_duration_minutes} min</Text>
+                          <Text style={styles.metaText}>
+                            Durée estimée : {item.estimated_duration_minutes} min
+                          </Text>
                         ) : null}
                         {isSelected ? (
-                          <>
+                          <View style={styles.buttonStack}>
                             {editingDecomposedAction ? (
                               <Pressable
                                 accessibilityRole="button"
                                 disabled={nextActionSaving}
                                 onPress={cancelDecomposedActionEdit}
+                                style={styles.secondaryButton}
                               >
-                                <Text>Annuler la modification</Text>
+                                <Text style={styles.secondaryButtonText}>Annuler la modification</Text>
                               </Pressable>
                             ) : (
                               <Pressable
                                 accessibilityRole="button"
                                 disabled={nextActionSaving}
                                 onPress={editDecomposedAction}
+                                style={styles.secondaryButton}
                               >
-                                <Text>Modifier la proposition</Text>
+                                <Text style={styles.secondaryButtonText}>Modifier la proposition</Text>
                               </Pressable>
                             )}
                             <Pressable
                               accessibilityRole="button"
                               disabled={nextActionSaving}
                               onPress={() => void confirmDecomposedAction()}
+                              style={styles.primaryButton}
                             >
-                              <Text>{nextActionSaving ? 'Enregistrement…' : 'Confirmer la prochaine action'}</Text>
+                              <Text style={styles.primaryButtonText}>
+                                {nextActionSaving ? 'Enregistrement…' : 'Confirmer la prochaine action'}
+                              </Text>
                             </Pressable>
                             <Pressable
                               accessibilityRole="button"
                               disabled={nextActionSaving}
                               onPress={() => void decomposeCurrentAction()}
+                              style={styles.secondaryButton}
                             >
-                              <Text>{nextActionSaving ? 'Décomposition…' : 'Décomposer davantage'}</Text>
+                              <Text style={styles.secondaryButtonText}>
+                                {nextActionSaving ? 'Décomposition…' : 'Décomposer davantage'}
+                              </Text>
                             </Pressable>
-                          </>
+                          </View>
                         ) : null}
                       </View>
                     );
@@ -1044,13 +1044,18 @@ export default function ProjectRoadmap({
                     accessibilityRole="button"
                     disabled={nextActionSaving}
                     onPress={cancelDecomposition}
+                    style={styles.secondaryButton}
                   >
-                    <Text>Annuler la décomposition</Text>
+                    <Text style={styles.secondaryButtonText}>Annuler la décomposition</Text>
                   </Pressable>
                 </View>
               ) : nextActionProposal ? (
-                <View style={styles.step}>
-                  {nextActionAssistantMessage ? <Text>{nextActionAssistantMessage}</Text> : null}
+                <View style={styles.innerCard}>
+                  {nextActionAssistantMessage ? (
+                    <View style={styles.infoBox}>
+                      <Text style={styles.infoText}>{nextActionAssistantMessage}</Text>
+                    </View>
+                  ) : null}
                   {editingNextAction ? (
                     <>
                       <TextInput
@@ -1071,45 +1076,62 @@ export default function ProjectRoadmap({
                     </>
                   ) : (
                     <>
-                      <Text style={styles.title}>{nextActionProposal.title}</Text>
-                      {nextActionProposal.description ? <Text>{nextActionProposal.description}</Text> : null}
+                      <Text style={styles.actionTitle}>{nextActionProposal.title}</Text>
+                      {nextActionProposal.description ? (
+                        <Text style={styles.body}>{nextActionProposal.description}</Text>
+                      ) : null}
                     </>
                   )}
-                  <Text>{nextActionProposal.completion_criteria}</Text>
+                  <View style={styles.infoBox}>
+                    <Text style={styles.infoLabel}>Critères à 80 % (DoD)</Text>
+                    <Text style={styles.infoText}>{nextActionProposal.completion_criteria}</Text>
+                  </View>
                   {nextActionProposal.estimated_duration_minutes !== undefined ? (
-                    <Text>Durée estimée : {nextActionProposal.estimated_duration_minutes} min</Text>
+                    <Text style={styles.metaText}>
+                      Durée estimée : {nextActionProposal.estimated_duration_minutes} min
+                    </Text>
                   ) : null}
-                  {editingNextAction ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      disabled={nextActionSaving}
-                      onPress={cancelNextActionEdit}
-                    >
-                      <Text>Annuler la modification</Text>
-                    </Pressable>
-                  ) : (
-                    <Pressable
-                      accessibilityRole="button"
-                      disabled={nextActionSaving}
-                      onPress={editNextAction}
-                    >
-                      <Text>Modifier la proposition</Text>
-                    </Pressable>
-                  )}
                   <Pressable
                     accessibilityRole="button"
                     disabled={nextActionSaving}
                     onPress={() => void confirmNextAction()}
+                    style={styles.primaryButton}
                   >
-                    <Text>{nextActionSaving ? 'Enregistrement…' : 'Confirmer la prochaine action'}</Text>
+                    <Text style={styles.primaryButtonText}>
+                      {nextActionSaving ? 'Enregistrement…' : 'Confirmer la prochaine action'}
+                    </Text>
                   </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    disabled={nextActionSaving}
-                    onPress={() => void decomposeCurrentAction()}
-                  >
-                    <Text>{nextActionSaving ? 'Décomposition…' : 'Décomposer davantage'}</Text>
-                  </Pressable>
+                  <View style={styles.actions}>
+                    {editingNextAction ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        disabled={nextActionSaving}
+                        onPress={cancelNextActionEdit}
+                        style={styles.secondaryButton}
+                      >
+                        <Text style={styles.secondaryButtonText}>Annuler la modification</Text>
+                      </Pressable>
+                    ) : (
+                      <Pressable
+                        accessibilityRole="button"
+                        disabled={nextActionSaving}
+                        onPress={editNextAction}
+                        style={styles.secondaryButton}
+                      >
+                        <Text style={styles.secondaryButtonText}>Modifier la proposition</Text>
+                      </Pressable>
+                    )}
+                    <Pressable
+                      accessibilityRole="button"
+                      disabled={nextActionSaving}
+                      onPress={() => void decomposeCurrentAction()}
+                      style={styles.secondaryButton}
+                    >
+                      <Text style={styles.secondaryButtonText}>
+                        {nextActionSaving ? 'Décomposition…' : 'Décomposer davantage'}
+                      </Text>
+                    </Pressable>
+                  </View>
                   <TextInput
                     accessibilityLabel="Raison du refus (facultative)"
                     maxLength={1_200}
@@ -1122,27 +1144,27 @@ export default function ProjectRoadmap({
                     accessibilityRole="button"
                     disabled={nextActionSaving}
                     onPress={() => void replaceNextAction()}
+                    style={styles.secondaryButton}
                   >
-                    <Text>{nextActionSaving ? 'Conservation…' : 'Remplacer cette proposition'}</Text>
+                    <Text style={styles.secondaryButtonText}>
+                      {nextActionSaving ? 'Conservation…' : 'Remplacer cette proposition'}
+                    </Text>
                   </Pressable>
                 </View>
               ) : (
-                <>
-                  {nextActionAssistantMessage ? <Text>{nextActionAssistantMessage}</Text> : null}
-                  <TextInput
-                    accessibilityLabel="Précision facultative pour la prochaine action"
-                    maxLength={4_000}
-                    onChangeText={setNextActionMessage}
-                    placeholder="Précision facultative"
-                    style={styles.input}
-                    value={nextActionMessage}
-                  />
+                <View style={styles.buttonStack}>
+                  {nextActionAssistantMessage ? (
+                    <View style={styles.infoBox}>
+                      <Text style={styles.infoText}>{nextActionAssistantMessage}</Text>
+                    </View>
+                  ) : null}
                   <Pressable
                     accessibilityRole="button"
                     disabled={nextActionSaving}
                     onPress={() => void requestNextAction()}
+                    style={styles.primaryButton}
                   >
-                    <Text>
+                    <Text style={styles.primaryButtonText}>
                       {nextActionSaving
                         ? 'Préparation…'
                         : replacementPending
@@ -1150,7 +1172,30 @@ export default function ProjectRoadmap({
                         : 'Proposer la prochaine action'}
                     </Text>
                   </Pressable>
-                </>
+                  {!replacementPending ? (
+                    <View style={styles.chipRow}>
+                      {QUICK_NEXT_ACTION_PROMPTS.map(chip => (
+                        <Pressable
+                          key={chip}
+                          accessibilityRole="button"
+                          disabled={nextActionSaving}
+                          onPress={() => void requestNextAction(chip)}
+                          style={styles.quickChip}
+                        >
+                          <Text style={styles.quickChipText}>{chip}</Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  ) : null}
+                  <TextInput
+                    accessibilityLabel="Précision facultative pour la prochaine action"
+                    maxLength={4_000}
+                    onChangeText={setNextActionMessage}
+                    placeholder="Précision facultative (optionnel)"
+                    style={styles.input}
+                    value={nextActionMessage}
+                  />
+                </View>
               )}
             </>
           ) : null}
@@ -1159,11 +1204,12 @@ export default function ProjectRoadmap({
               accessibilityRole="button"
               disabled={manualActionSaving || nextActionSaving}
               onPress={startManualAction}
+              style={styles.secondaryButton}
             >
-              <Text>Créer une action manuellement</Text>
+              <Text style={styles.secondaryButtonText}>Créer une action manuellement</Text>
             </Pressable>
           ) : (
-            <View style={styles.step}>
+            <View style={styles.innerCard}>
               <Text style={styles.heading}>Nouvelle action manuelle</Text>
               <TextInput
                 accessibilityLabel="Titre de l’action manuelle"
@@ -1188,30 +1234,41 @@ export default function ProjectRoadmap({
                 style={[styles.input, styles.multiline]}
                 value={manualActionCriteria}
               />
-              <Text>Rattacher à une étape du projet</Text>
-              {steps.filter(step => step.status === 'En cours' || step.status === 'À venir').map(step => (
+              <Text style={styles.subheading}>Rattacher à une étape du projet</Text>
+              <View style={styles.choiceList}>
+                {steps.filter(step => step.status === 'En cours' || step.status === 'À venir').map(step => {
+                  const selectedStep = manualActionStepId === step.id;
+                  return (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: selectedStep }}
+                      key={step.id}
+                      onPress={() => {
+                        setManualActionStepId(step.id);
+                        setManualActionNewStep(false);
+                      }}
+                      style={[styles.choiceCard, selectedStep && styles.choiceCardSelected]}
+                    >
+                      <Text style={[styles.choiceTitle, selectedStep && styles.choiceTitleSelected]}>
+                        {selectedStep ? '✓ ' : ''}{step.name} — {step.status}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityState={{ selected: manualActionStepId === step.id }}
-                  key={step.id}
+                  accessibilityState={{ selected: manualActionNewStep }}
                   onPress={() => {
-                    setManualActionStepId(step.id);
-                    setManualActionNewStep(false);
+                    setManualActionNewStep(true);
+                    setManualActionStepId('');
                   }}
+                  style={[styles.choiceCard, manualActionNewStep && styles.choiceCardSelected]}
                 >
-                  <Text>{manualActionStepId === step.id ? '✓ ' : ''}{step.name} — {step.status}</Text>
+                  <Text style={[styles.choiceTitle, manualActionNewStep && styles.choiceTitleSelected]}>
+                    {manualActionNewStep ? '✓ ' : ''}Créer une nouvelle étape
+                  </Text>
                 </Pressable>
-              ))}
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ selected: manualActionNewStep }}
-                onPress={() => {
-                  setManualActionNewStep(true);
-                  setManualActionStepId('');
-                }}
-              >
-                <Text>{manualActionNewStep ? '✓ ' : ''}Créer une nouvelle étape</Text>
-              </Pressable>
+              </View>
               {manualActionNewStep ? (
                 <>
                   <TextInput
@@ -1235,8 +1292,9 @@ export default function ProjectRoadmap({
                 accessibilityRole="button"
                 disabled={manualActionSaving || nextActionSaving}
                 onPress={() => void saveManualAction()}
+                style={styles.primaryButton}
               >
-                <Text>
+                <Text style={styles.primaryButtonText}>
                   {manualActionSaving
                     ? 'Enregistrement…'
                     : manualActionNewStep
@@ -1248,16 +1306,39 @@ export default function ProjectRoadmap({
                 accessibilityRole="button"
                 disabled={manualActionSaving}
                 onPress={cancelManualAction}
+                style={styles.secondaryButton}
               >
-                <Text>Annuler</Text>
+                <Text style={styles.secondaryButtonText}>Annuler</Text>
               </Pressable>
             </View>
           )}
         </View>
       ) : null}
+
       {aiMode && proposal === null ? (
-        <View>
-          {assistantMessage ? <Text>{assistantMessage}</Text> : null}
+        <View style={styles.innerCard}>
+          {assistantMessage ? (
+            <View style={styles.infoBox}>
+              <Text style={styles.infoText}>{assistantMessage}</Text>
+            </View>
+          ) : null}
+          <View style={styles.chipRow}>
+            {QUICK_ROADMAP_PROMPTS.map(chip => (
+              <Pressable
+                key={chip}
+                accessibilityRole="button"
+                disabled={aiSaving}
+                onPress={() =>
+                  void requestProposal(
+                    `${initialProposalMessage(projectTitle, projectDescription)} Privilégie : ${chip}.`.slice(0, 4_000),
+                  )
+                }
+                style={styles.quickChip}
+              >
+                <Text style={styles.quickChipText}>{chip}</Text>
+              </Pressable>
+            ))}
+          </View>
           <TextInput
             accessibilityLabel="Consignes pour le parcours"
             multiline
@@ -1271,18 +1352,30 @@ export default function ProjectRoadmap({
             accessibilityRole="button"
             disabled={aiSaving || !aiMessage.trim()}
             onPress={() => void requestProposal(aiMessage)}
+            style={styles.primaryButton}
           >
-            <Text>{aiSaving ? 'Préparation…' : 'Demander une proposition'}</Text>
+            <Text style={styles.primaryButtonText}>
+              {aiSaving ? 'Préparation…' : 'Demander une proposition'}
+            </Text>
           </Pressable>
-          <Pressable accessibilityRole="button" onPress={abandonProposal}>
-            <Text>Continuer avec un parcours manuel</Text>
+          <Pressable
+            accessibilityRole="button"
+            onPress={abandonProposal}
+            style={styles.secondaryButton}
+          >
+            <Text style={styles.secondaryButtonText}>Continuer avec un parcours manuel</Text>
           </Pressable>
         </View>
       ) : null}
+
       {aiMode && proposal !== null ? (
-        <View>
+        <View style={styles.innerCard}>
           <Text style={styles.heading}>Vérifiez la proposition avant de l’enregistrer</Text>
-          <Text>{assistantMessage}</Text>
+          {assistantMessage ? (
+            <View style={styles.infoBox}>
+              <Text style={styles.infoText}>{assistantMessage}</Text>
+            </View>
+          ) : null}
           {proposal.map((step, index) => (
             <View key={`proposal-${index}`} style={styles.step}>
               <Text style={styles.title}>Étape {index + 1}</Text>
@@ -1317,8 +1410,9 @@ export default function ProjectRoadmap({
             accessibilityRole="button"
             disabled={aiSaving || !proposal.length}
             onPress={approveProposal}
+            style={styles.primaryButton}
           >
-            <Text>
+            <Text style={styles.primaryButtonText}>
               {aiSaving
                 ? 'Enregistrement…'
                 : persistenceStarted
@@ -1327,9 +1421,11 @@ export default function ProjectRoadmap({
             </Text>
           </Pressable>
           {persistenceStarted ? (
-            <Text>
-              Des étapes approuvées sont déjà enregistrées. Réessayez pour terminer le parcours.
-            </Text>
+            <View style={styles.infoBox}>
+              <Text style={styles.infoText}>
+                Des étapes approuvées sont déjà enregistrées. Réessayez pour terminer le parcours.
+              </Text>
+            </View>
           ) : null}
           <TextInput
             accessibilityLabel="Consignes de retravail du parcours"
@@ -1341,47 +1437,191 @@ export default function ProjectRoadmap({
             editable={!persistenceStarted && !aiSaving}
             value={reworkMessage}
           />
-          <Pressable
-            accessibilityRole="button"
-            disabled={aiSaving || persistenceStarted || !reworkMessage.trim()}
-            onPress={() => void requestProposal(reworkMessage, [
-              ...aiHistory,
-              proposalHistory(proposal),
-            ])}
-          >
-            <Text>{aiSaving ? 'Retravail…' : 'Retravailler toute la proposition'}</Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            disabled={aiSaving || persistenceStarted}
-            onPress={abandonProposal}
-          >
-            <Text>Refuser la proposition</Text>
-          </Pressable>
+          <View style={styles.actions}>
+            <Pressable
+              accessibilityRole="button"
+              disabled={aiSaving || persistenceStarted || !reworkMessage.trim()}
+              onPress={() => void requestProposal(reworkMessage, [
+                ...aiHistory,
+                proposalHistory(proposal),
+              ])}
+              style={styles.secondaryButton}
+            >
+              <Text style={styles.secondaryButtonText}>
+                {aiSaving ? 'Retravail…' : 'Retravailler toute la proposition'}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              disabled={aiSaving || persistenceStarted}
+              onPress={abandonProposal}
+              style={styles.secondaryButton}
+            >
+              <Text style={styles.secondaryButtonText}>Refuser la proposition</Text>
+            </Pressable>
+          </View>
         </View>
       ) : null}
+
+      <View style={styles.stepsSection}>
+        <View style={styles.actions}>
+          {!aiMode ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => open()}
+              style={styles.secondaryButton}
+            >
+              <Text style={styles.secondaryButtonText}>Ajouter une étape</Text>
+            </Pressable>
+          ) : null}
+          {!aiMode && !steps.length && !loading ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={startProposal}
+              style={styles.primaryButton}
+            >
+              <Text style={styles.primaryButtonText}>Proposer un parcours initial avec l’IA</Text>
+            </Pressable>
+          ) : null}
+        </View>
+        {loading ? (
+          <ActivityIndicator accessibilityLabel="Chargement du parcours" />
+        ) : (
+          <ScrollView accessibilityLabel="Parcours du projet">
+            {steps.map((step, index) => (
+              <View key={step.id} style={styles.step}>
+                <View style={styles.stepHeaderRow}>
+                  <Text style={styles.title}>
+                    {step.status === 'Terminée' ? '[✓] ' : step.status === 'En cours' ? '[→] ' : '[○] '}
+                    {step.name} — {step.status}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.statusBadge,
+                      step.status === 'Terminée'
+                        ? styles.statusBadgeDone
+                        : step.status === 'En cours'
+                        ? styles.statusBadgeCurrent
+                        : styles.statusBadgeUpcoming,
+                    ]}
+                  >
+                    {step.status}
+                  </Text>
+                </View>
+                {step.description ? <Text style={styles.body}>{step.description}</Text> : null}
+                {step.milestone_date ? (
+                  <Text style={styles.metaText}>Jalon : {step.milestone_date}</Text>
+                ) : null}
+                <View style={styles.actions}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Monter ${step.name}`}
+                    onPress={() => void move(index, -1)}
+                    style={styles.pillButton}
+                  >
+                    <Text style={styles.pillButtonText}>Monter</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Descendre ${step.name}`}
+                    onPress={() => void move(index, 1)}
+                    style={styles.pillButton}
+                  >
+                    <Text style={styles.pillButtonText}>Descendre</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => open(step)}
+                    style={styles.pillButton}
+                  >
+                    <Text style={styles.pillButtonText}>Modifier</Text>
+                  </Pressable>
+                  {step.status !== 'Terminée' ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={async () => {
+                        try {
+                          await completeProjectStep(client, step);
+                          await refresh();
+                        } catch (e) {
+                          setError(e instanceof Error ? e.message : 'Impossible de terminer cette étape.');
+                        }
+                      }}
+                      style={styles.pillButtonAccent}
+                    >
+                      <Text style={styles.pillButtonAccentText}>Terminer</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              </View>
+            ))}
+            {!steps.length && !aiMode ? (
+              <Text style={styles.body}>Aucune étape pour le moment.</Text>
+            ) : null}
+          </ScrollView>
+        )}
+        {editing !== undefined ? (
+          <View style={styles.innerCard}>
+            <Text style={styles.heading}>{editing ? 'Modifier l’étape' : 'Nouvelle étape'}</Text>
+            <TextInput accessibilityLabel="Nom de l’étape" placeholder="Nom de l’étape" value={name} onChangeText={setName} style={styles.input} />
+            <TextInput accessibilityLabel="Description de l’étape (facultative)" placeholder="Description (facultative)" value={description} onChangeText={setDescription} style={styles.input} />
+            <TextInput accessibilityLabel="Jalon (AAAA-MM-JJ, facultatif)" placeholder="Jalon (AAAA-MM-JJ, facultatif)" value={milestone} onChangeText={setMilestone} style={styles.input} />
+            <View style={styles.chipRow}>
+              {statuses.map(value => (
+                <Pressable
+                  key={value}
+                  accessibilityRole="button"
+                  onPress={() => setStatus(value)}
+                  style={[styles.pillButton, status === value && styles.pillButtonActive]}
+                >
+                  <Text style={[styles.pillButtonText, status === value && styles.pillButtonActiveText]}>
+                    {status === value ? '✓ ' : ''}{value}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => void save()}
+              style={styles.primaryButton}
+            >
+              <Text style={styles.primaryButtonText}>Enregistrer l’étape</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setEditing(undefined)}
+              style={styles.secondaryButton}
+            >
+              <Text style={styles.secondaryButtonText}>Annuler</Text>
+            </Pressable>
+          </View>
+        ) : null}
+      </View>
+
       {proactiveReexamineIdea && !ideaReviewOpen ? (
         <View style={styles.step}>
-          <Text>
+          <Text style={styles.body}>
             Suggestion : souhaitez-vous réexaminer l’idée mise de côté « {proactiveReexamineIdea.content} » ?
           </Text>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => {
-              setIdeaReviewTab('archived');
-              setIdeaReviewOpen(true);
-            }}
-            style={styles.secondaryButton}
-          >
-            <Text>Réexaminer cette idée</Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => setProactiveReexamineIdea(null)}
-            style={styles.secondaryButton}
-          >
-            <Text>Plus tard</Text>
-          </Pressable>
+          <View style={styles.actions}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                setIdeaReviewTab('archived');
+                setIdeaReviewOpen(true);
+              }}
+              style={styles.secondaryButton}
+            >
+              <Text style={styles.secondaryButtonText}>Réexaminer cette idée</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setProactiveReexamineIdea(null)}
+              style={styles.secondaryButton}
+            >
+              <Text style={styles.secondaryButtonText}>Plus tard</Text>
+            </Pressable>
+          </View>
         </View>
       ) : null}
       {!ideaReviewOpen && (pendingIdeas.length > 0 || archivedIdeas.length > 0) ? (
@@ -1396,7 +1636,9 @@ export default function ProjectRoadmap({
               }}
               style={styles.secondaryButton}
             >
-              <Text>Examiner les idées en attente ({pendingIdeas.length})</Text>
+              <Text style={styles.secondaryButtonText}>
+                Examiner les idées en attente ({pendingIdeas.length})
+              </Text>
             </Pressable>
           ) : null}
           {archivedIdeas.length > 0 ? (
@@ -1409,7 +1651,9 @@ export default function ProjectRoadmap({
               }}
               style={styles.secondaryButton}
             >
-              <Text>Idées mises de côté ({archivedIdeas.length})</Text>
+              <Text style={styles.secondaryButtonText}>
+                Idées mises de côté ({archivedIdeas.length})
+              </Text>
             </Pressable>
           ) : null}
         </View>
@@ -1450,27 +1694,220 @@ export default function ProjectRoadmap({
         onPress={() => setHistoryOpen(current => !current)}
         style={styles.secondaryButton}
       >
-        <Text>
+        <Text style={styles.secondaryButtonText}>
           {historyOpen ? 'Masquer l’historique du projet' : 'Voir l’historique du projet'}
         </Text>
       </Pressable>
       {historyOpen ? (
         <ProjectHistoryPanel client={client} projectId={projectId} />
       ) : null}
-      {error ? <Text accessibilityLiveRegion="polite">{error}</Text> : null}
+      {error ? <Text accessibilityLiveRegion="polite" style={styles.errorText}>{error}</Text> : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  box: { marginTop: 16, paddingTop: 12, borderTopWidth: 1, borderColor: '#ddd' },
-  heading: { fontSize: 18, fontWeight: '600', marginVertical: 8 },
-  title: { fontWeight: '600' },
-  step: { paddingVertical: 10, borderBottomWidth: 1, borderColor: '#eee' },
-  actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', paddingVertical: 8 },
-  input: { minHeight: 44, borderWidth: 1, borderColor: '#777', borderRadius: 6, paddingHorizontal: 10, marginVertical: 6 },
+  box: { marginTop: 16, gap: 14 },
+  headerRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  heading: { fontSize: 19, fontWeight: '800', color: '#16231D' },
+  subheading: { fontSize: 15, fontWeight: '700', color: '#1B4D3E', marginTop: 10, marginBottom: 4 },
+  title: { flex: 1, fontWeight: '700', color: '#16231D', fontSize: 15 },
+  actionTitle: { fontSize: 18, fontWeight: '800', color: '#1B4D3E', marginTop: 6 },
+  body: { fontSize: 14, color: '#32433B', marginTop: 6, lineHeight: 20 },
+  metaText: { fontSize: 13, color: '#63756B', marginTop: 6 },
+  progressBadge: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#1B4D3E',
+    backgroundColor: '#E5F0EA',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  progressTrack: {
+    width: '100%',
+    height: 10,
+    borderRadius: 999,
+    backgroundColor: '#E3EBE5',
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: 10,
+    borderRadius: 999,
+    backgroundColor: '#1B4D3E',
+  },
+  priorityCard: {
+    padding: 18,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#DCE5DC',
+    backgroundColor: '#FFFFFF',
+    shadowColor: '#132A1E',
+    shadowOpacity: 0.05,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
+    gap: 8,
+  },
+  innerCard: {
+    padding: 16,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#DCE5DC',
+    backgroundColor: '#FFFFFF',
+    gap: 8,
+  },
+  stepsSection: {
+    padding: 16,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#DCE5DC',
+    backgroundColor: '#FFFFFF',
+    gap: 8,
+  },
+  stepContextBadge: {
+    alignSelf: 'flex-start',
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#1B4D3E',
+    backgroundColor: '#E5F0EA',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  infoBox: {
+    marginTop: 6,
+    padding: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#DCE5DC',
+    borderLeftWidth: 3,
+    borderLeftColor: '#1B4D3E',
+    backgroundColor: '#F3F8F4',
+  },
+  infoLabel: { fontSize: 12, fontWeight: '700', color: '#1B4D3E', marginBottom: 2 },
+  infoText: { fontSize: 14, color: '#2A3A32', lineHeight: 20 },
+  step: {
+    padding: 14,
+    marginVertical: 4,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E1EAE2',
+    backgroundColor: '#FAFCFA',
+  },
+  stepHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  statusBadge: {
+    fontSize: 12,
+    fontWeight: '700',
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  statusBadgeDone: { backgroundColor: '#E5F0EA', color: '#1B4D3E' },
+  statusBadgeCurrent: { backgroundColor: '#1B4D3E', color: '#FFFFFF' },
+  statusBadgeUpcoming: { backgroundColor: '#EEF2EE', color: '#52635A' },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 },
+  buttonStack: { gap: 8, marginTop: 6 },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
+  quickChip: {
+    minHeight: 38,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#C1D8C9',
+    backgroundColor: '#EBF4EE',
+  },
+  quickChipText: { color: '#1B4D3E', fontSize: 13, fontWeight: '700' },
+  pillButton: {
+    minHeight: 38,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#CED9D1',
+    backgroundColor: '#F6FAF7',
+  },
+  pillButtonText: { color: '#1B4D3E', fontSize: 13, fontWeight: '600' },
+  pillButtonActive: { backgroundColor: '#1B4D3E', borderColor: '#1B4D3E' },
+  pillButtonActiveText: { color: '#FFFFFF', fontWeight: '700' },
+  pillButtonAccent: {
+    minHeight: 38,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#1B4D3E',
+    backgroundColor: '#E5F0EA',
+  },
+  pillButtonAccentText: { color: '#1B4D3E', fontSize: 13, fontWeight: '700' },
+  choiceList: { gap: 8, marginTop: 6 },
+  choiceCard: {
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#CED9D1',
+    backgroundColor: '#F6FAF7',
+    marginTop: 6,
+  },
+  choiceCardSelected: {
+    borderColor: '#1B4D3E',
+    backgroundColor: '#E5F0EA',
+  },
+  choiceTrigger: { minHeight: 36, justifyContent: 'center' },
+  choiceTitle: { fontSize: 14, fontWeight: '600', color: '#1B4D3E' },
+  choiceTitleSelected: { fontWeight: '800', color: '#1B4D3E' },
+  input: {
+    minHeight: 46,
+    borderWidth: 1.5,
+    borderColor: '#CED9D1',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    marginVertical: 6,
+    fontSize: 15,
+    color: '#16231D',
+  },
   multiline: { minHeight: 88, paddingVertical: 10, textAlignVertical: 'top' },
-  primaryButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 10, backgroundColor: '#1f4d3a', borderRadius: 6, marginTop: 8 },
-  primaryButtonText: { color: '#fff', textAlign: 'center', fontWeight: '600' },
-  secondaryButton: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 10, paddingVertical: 8, borderWidth: 1, borderColor: '#1f4d3a', borderRadius: 6, marginTop: 6 },
+  primaryButton: {
+    minHeight: 46,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 11,
+    backgroundColor: '#1B4D3E',
+    borderRadius: 12,
+    marginTop: 6,
+  },
+  primaryButtonText: { color: '#FFFFFF', textAlign: 'center', fontWeight: '700', fontSize: 15 },
+  secondaryButton: {
+    minHeight: 42,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderWidth: 1,
+    borderColor: '#CED9D1',
+    backgroundColor: '#F6FAF7',
+    borderRadius: 12,
+    marginTop: 6,
+  },
+  secondaryButtonText: { color: '#1B4D3E', textAlign: 'center', fontWeight: '600', fontSize: 14 },
+  errorText: { color: '#9B2C2C', marginTop: 8, fontSize: 14 },
 });
