@@ -268,26 +268,31 @@ export default function ProjectsScreen({
           Valeur actuelle conservée sans classement : {importance}. Choisissez une option uniquement si vous souhaitez la modifier.
         </Text>
       ) : null}
-      {importanceChoices.map((choice) => (
-        <Pressable
-          key={choice}
-          accessibilityRole="button"
-          accessibilityState={{ selected: importance === choice }}
-          onPress={() => selectImportance(choice)}
-        >
-          <Text style={s.choice}>
-            {importance === choice ? '✓ ' : ''}
-            {choice}
-          </Text>
-        </Pressable>
-      ))}
+      {importanceChoices.map((choice) => {
+        const isSelected = importance === choice;
+        return (
+          <Pressable
+            key={choice}
+            accessibilityRole="button"
+            accessibilityState={{ selected: isSelected }}
+            onPress={() => selectImportance(choice)}
+            style={[s.choiceCard, isSelected && s.choiceCardSelected]}
+          >
+            <Text style={[s.choice, isSelected && s.choiceSelected]}>
+              {isSelected ? '✓ ' : '○ '}
+              {choice}
+            </Text>
+          </Pressable>
+        );
+      })}
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ selected: importance === '' }}
         onPress={() => selectImportance('')}
+        style={[s.choiceCard, importance === '' && s.choiceCardSelected]}
       >
-        <Text style={s.choice}>
-          {importance === '' ? '✓ ' : ''}
+        <Text style={[s.choice, importance === '' && s.choiceSelected]}>
+          {importance === '' ? '✓ ' : '○ '}
           Aucune (neutre)
         </Text>
       </Pressable>
@@ -312,19 +317,23 @@ export default function ProjectsScreen({
         value={description}
       />
       <Text style={s.label}>Type</Text>
-      {types.map((value) => (
-        <Pressable
-          key={value}
-          accessibilityRole="button"
-          accessibilityState={{ selected: type === value }}
-          onPress={() => setType(value)}
-        >
-          <Text style={s.choice}>
-            {type === value ? '✓ ' : ''}
-            {value}
-          </Text>
-        </Pressable>
-      ))}
+      {types.map((value) => {
+        const isSelected = type === value;
+        return (
+          <Pressable
+            key={value}
+            accessibilityRole="button"
+            accessibilityState={{ selected: isSelected }}
+            onPress={() => setType(value)}
+            style={[s.choiceCard, isSelected && s.choiceCardSelected]}
+          >
+            <Text style={[s.choice, isSelected && s.choiceSelected]}>
+              {isSelected ? '✓ ' : '○ '}
+              {value}
+            </Text>
+          </Pressable>
+        );
+      })}
       {renderImportanceChoices()}
       {proposal?.importance_justification ? (
         <Text style={s.helper}>
@@ -340,39 +349,47 @@ export default function ProjectsScreen({
       />
       <Text style={s.helper}>L’échéance est facultative et indépendante de l’importance.</Text>
       <Text style={s.label}>Domaine</Text>
-      {choices.map((domain) => (
-        <Pressable
-          key={domain.id}
-          accessibilityRole="button"
-          accessibilityState={{ selected: domainId === domain.id }}
-          onPress={() => setDomainId(domain.id)}
-        >
-          <Text style={s.choice}>
-            {domainId === domain.id ? '✓ ' : ''}
-            {domain.name}
-            {domain.is_active ? '' : ' — Désactivé'}
-          </Text>
-        </Pressable>
-      ))}
+      {choices.map((domain) => {
+        const isSelected = domainId === domain.id;
+        return (
+          <Pressable
+            key={domain.id}
+            accessibilityRole="button"
+            accessibilityState={{ selected: isSelected }}
+            onPress={() => setDomainId(domain.id)}
+            style={[s.choiceCard, isSelected && s.choiceCardSelected]}
+          >
+            <Text style={[s.choice, isSelected && s.choiceSelected]}>
+              {isSelected ? '✓ ' : '○ '}
+              {domain.name}
+              {domain.is_active ? '' : ' — Désactivé'}
+            </Text>
+          </Pressable>
+        );
+      })}
       {!activeDomains.length && !selected ? (
-        <Text>Un projet ne peut pas être créé sans domaine actif. Créez un domaine ou réactivez un domaine existant.</Text>
+        <Text style={s.helper}>Un projet ne peut pas être créé sans domaine actif. Créez un domaine ou réactivez un domaine existant.</Text>
       ) : null}
       {selected ? (
         <>
           <Text style={s.label}>Statut</Text>
-          {statuses.map((value) => (
-            <Pressable
-              key={value}
-              accessibilityRole="button"
-              accessibilityState={{ selected: status === value }}
-              onPress={() => setStatus(value)}
-            >
-              <Text style={s.choice}>
-                {status === value ? '✓ ' : ''}
-                {value}
-              </Text>
-            </Pressable>
-          ))}
+          {statuses.map((value) => {
+            const isSelected = status === value;
+            return (
+              <Pressable
+                key={value}
+                accessibilityRole="button"
+                accessibilityState={{ selected: isSelected }}
+                onPress={() => setStatus(value)}
+                style={[s.choiceCard, isSelected && s.choiceCardSelected]}
+              >
+                <Text style={[s.choice, isSelected && s.choiceSelected]}>
+                  {isSelected ? '✓ ' : '○ '}
+                  {value}
+                </Text>
+              </Pressable>
+            );
+          })}
         </>
       ) : null}
       {error ? (
@@ -400,8 +417,9 @@ export default function ProjectsScreen({
           if (selected) setEditing(false);
           else setSelected(undefined);
         }}
+        style={s.secondaryButton}
       >
-        <Text style={s.choice}>Annuler</Text>
+        <Text style={s.secondaryButtonText}>Annuler</Text>
       </Pressable>
     </>
   );
@@ -468,8 +486,12 @@ export default function ProjectsScreen({
 
   return (
     <View style={s.container}>
-      <Pressable accessibilityRole="button" onPress={onBack}>
-        <Text>Retour</Text>
+      <Pressable
+        accessibilityRole="button"
+        onPress={onBack}
+        style={s.backButton}
+      >
+        <Text style={s.secondaryButtonText}>Retour</Text>
       </Pressable>
       <Text style={s.heading}>Mes projets</Text>
       {selected === undefined ? (
@@ -528,8 +550,9 @@ export default function ProjectsScreen({
               <Pressable
                 accessibilityRole="button"
                 onPress={() => setRescheduleProposal(null)}
+                style={s.secondaryButton}
               >
-                <Text style={s.choice}>Conserver mes dates actuelles</Text>
+                <Text style={s.secondaryButtonText}>Conserver mes dates actuelles</Text>
               </Pressable>
             </View>
           ) : null}
@@ -543,40 +566,74 @@ export default function ProjectsScreen({
           ) : (
             <ScrollView accessibilityLabel="Liste des projets">
               {domainGroups.map(([domainName, group]) => (
-                <View key={domainName} style={{ marginTop: 12 }}>
+                <View key={domainName} style={s.domainGroup}>
                   <Text style={s.label}>{domainName}</Text>
-                  {group.active.map((project) => (
-                    <Pressable
-                      key={project.id}
-                      accessibilityRole="button"
-                      onPress={() => open(project)}
-                      style={s.card}
-                    >
-                      <Text style={s.heading}>{project.title}</Text>
-                      <Text>
-                        {project.status}
-                        {progressByProject[project.id] !== undefined
-                          ? ` • ${Math.round(progressByProject[project.id])} %`
-                          : ''}
-                      </Text>
-                    </Pressable>
-                  ))}
-                  {group.completed.map((project) => (
-                    <Pressable
-                      key={project.id}
-                      accessibilityRole="button"
-                      onPress={() => open(project)}
-                      style={s.card}
-                    >
-                      <Text style={s.heading}>{project.title}</Text>
-                      <Text>
-                        {project.status}
-                        {progressByProject[project.id] !== undefined
-                          ? ` • ${Math.round(progressByProject[project.id])} %`
-                          : ''}
-                      </Text>
-                    </Pressable>
-                  ))}
+                  {group.active.map((project) => {
+                    const pct =
+                      progressByProject[project.id] !== undefined
+                        ? Math.max(0, Math.min(100, Math.round(progressByProject[project.id])))
+                        : null;
+                    return (
+                      <Pressable
+                        key={project.id}
+                        accessibilityRole="button"
+                        onPress={() => open(project)}
+                        style={s.card}
+                      >
+                        <View style={s.cardHeaderRow}>
+                          <Text style={s.cardTitle}>{project.title}</Text>
+                          <Text style={[s.statusBadge, s.statusBadgeActive]}>
+                            {project.status}
+                          </Text>
+                        </View>
+                        {pct !== null ? (
+                          <>
+                            <Text style={s.helper}>
+                              {project.status} • {pct} %
+                            </Text>
+                            <View style={s.progressTrack}>
+                              <View style={[s.progressFill, { width: `${pct}%` }]} />
+                            </View>
+                          </>
+                        ) : (
+                          <Text style={s.helper}>{project.status}</Text>
+                        )}
+                      </Pressable>
+                    );
+                  })}
+                  {group.completed.map((project) => {
+                    const pct =
+                      progressByProject[project.id] !== undefined
+                        ? Math.max(0, Math.min(100, Math.round(progressByProject[project.id])))
+                        : null;
+                    return (
+                      <Pressable
+                        key={project.id}
+                        accessibilityRole="button"
+                        onPress={() => open(project)}
+                        style={s.card}
+                      >
+                        <View style={s.cardHeaderRow}>
+                          <Text style={s.cardTitle}>{project.title}</Text>
+                          <Text style={[s.statusBadge, s.statusBadgeDone]}>
+                            {project.status}
+                          </Text>
+                        </View>
+                        {pct !== null ? (
+                          <>
+                            <Text style={s.helper}>
+                              {project.status} • {pct} %
+                            </Text>
+                            <View style={s.progressTrack}>
+                              <View style={[s.progressFill, { width: `${pct}%` }]} />
+                            </View>
+                          </>
+                        ) : (
+                          <Text style={s.helper}>{project.status}</Text>
+                        )}
+                      </Pressable>
+                    );
+                  })}
                 </View>
               ))}
               {!projects.length ? <Text>Aucun projet pour le moment.</Text> : null}
@@ -633,8 +690,9 @@ export default function ProjectsScreen({
           <Pressable
             accessibilityRole="button"
             onPress={() => setSelected(undefined)}
+            style={s.secondaryButton}
           >
-            <Text style={s.choice}>Retour à la liste</Text>
+            <Text style={s.secondaryButtonText}>Retour à la liste</Text>
           </Pressable>
         </ScrollView>
       ) : selected ? (
@@ -681,8 +739,9 @@ export default function ProjectsScreen({
           <Pressable
             accessibilityRole="button"
             onPress={() => setSelected(undefined)}
+            style={s.secondaryButton}
           >
-            <Text style={s.choice}>Annuler le guidage</Text>
+            <Text style={s.secondaryButtonText}>Annuler le guidage</Text>
           </Pressable>
         </ScrollView>
       ) : (
@@ -720,8 +779,9 @@ export default function ProjectsScreen({
           <Pressable
             accessibilityRole="button"
             onPress={() => setSelected(undefined)}
+            style={s.secondaryButton}
           >
-            <Text style={s.choice}>Annuler</Text>
+            <Text style={s.secondaryButtonText}>Annuler</Text>
           </Pressable>
         </ScrollView>
       )}
@@ -734,32 +794,124 @@ const s = StyleSheet.create({
     flex: 1,
     alignSelf: 'center',
     width: '100%',
-    maxWidth: 480,
-    padding: 24,
-    backgroundColor: '#fff',
+    maxWidth: 680,
+    paddingHorizontal: 20,
+    paddingTop: 18,
+    paddingBottom: 32,
+    backgroundColor: '#F4F6F1',
   },
-  heading: { fontSize: 20, fontWeight: '600' },
-  message: { marginTop: 12, marginBottom: 8, color: '#444' },
-  label: { marginTop: 14, fontWeight: '600' },
-  helper: { marginTop: 6, color: '#555' },
+  heading: {
+    fontSize: 26,
+    fontWeight: '800',
+    color: '#16231D',
+    letterSpacing: -0.3,
+    marginTop: 8,
+    marginBottom: 6,
+  },
+  message: { marginTop: 10, marginBottom: 8, color: '#3F554A', lineHeight: 22, fontSize: 15 },
+  label: { marginTop: 14, fontWeight: '700', color: '#1B4D3E', fontSize: 14 },
+  helper: { marginTop: 6, color: '#63756B', fontSize: 13, lineHeight: 19 },
+  domainGroup: { marginTop: 12, gap: 8 },
+  backButton: {
+    alignSelf: 'flex-start',
+    minHeight: 40,
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    backgroundColor: '#F6FAF7',
+    borderWidth: 1,
+    borderColor: '#CED9D1',
+  },
   button: {
+    minHeight: 46,
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    marginVertical: 8,
+    backgroundColor: '#1B4D3E',
+    borderRadius: 12,
+  },
+  buttonText: { color: '#FFFFFF', textAlign: 'center', fontWeight: '700', fontSize: 15 },
+  secondaryButton: {
     minHeight: 44,
     justifyContent: 'center',
-    padding: 12,
-    marginVertical: 8,
-    backgroundColor: '#1f4d3a',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    marginVertical: 6,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#CED9D1',
+    backgroundColor: '#F6FAF7',
   },
-  buttonText: { color: '#fff', textAlign: 'center' },
-  card: { padding: 14, borderBottomWidth: 1, borderColor: '#ddd' },
-  choice: { minHeight: 40, paddingVertical: 10, color: '#1f4d3a' },
+  secondaryButtonText: { color: '#1B4D3E', textAlign: 'center', fontWeight: '600', fontSize: 14 },
+  card: {
+    padding: 18,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#DCE5DC',
+    backgroundColor: '#FFFFFF',
+    marginTop: 8,
+    shadowColor: '#132A1E',
+    shadowOpacity: 0.04,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 2,
+  },
+  cardHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  cardTitle: { flex: 1, fontSize: 17, fontWeight: '700', color: '#16231D' },
+  statusBadge: {
+    fontSize: 12,
+    fontWeight: '700',
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  statusBadgeActive: { backgroundColor: '#1B4D3E', color: '#FFFFFF' },
+  statusBadgeDone: { backgroundColor: '#E5F0EA', color: '#1B4D3E' },
+  progressTrack: {
+    width: '100%',
+    height: 8,
+    borderRadius: 999,
+    backgroundColor: '#E3EBE5',
+    marginTop: 8,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: 8,
+    borderRadius: 999,
+    backgroundColor: '#1B4D3E',
+  },
+  choiceCard: {
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#CED9D1',
+    backgroundColor: '#F6FAF7',
+    marginTop: 8,
+  },
+  choiceCardSelected: {
+    borderColor: '#1B4D3E',
+    backgroundColor: '#E5F0EA',
+  },
+  choice: { fontSize: 14, fontWeight: '600', color: '#1B4D3E' },
+  choiceSelected: { fontWeight: '800', color: '#1B4D3E' },
   input: {
     minHeight: 48,
-    borderWidth: 1,
-    borderColor: '#777',
-    borderRadius: 6,
-    paddingHorizontal: 12,
-    marginTop: 12,
+    borderWidth: 1.5,
+    borderColor: '#CED9D1',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    marginTop: 10,
+    fontSize: 15,
+    color: '#16231D',
   },
   multiline: { minHeight: 112, paddingVertical: 12, textAlignVertical: 'top' },
-  error: { marginTop: 12, color: '#a11' },
+  error: { marginTop: 12, color: '#9B2C2C', fontSize: 14 },
 });

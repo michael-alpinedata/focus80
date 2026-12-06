@@ -804,8 +804,9 @@ export default function WorkSessionScreen({
                   accessibilityLabel={`Basculer ${substep.title}`}
                   accessibilityRole="button"
                   onPress={() => void handleToggleSubstep(substep.id)}
+                  style={[s.choiceCard, substep.completed && s.choiceCardSelected]}
                 >
-                  <Text>
+                  <Text style={s.choiceText}>
                     {substep.completed ? '✓ ' : '☐ '}
                     {substep.title}
                   </Text>
@@ -818,15 +819,17 @@ export default function WorkSessionScreen({
                       setEditingSubstepId(substep.id);
                       setEditingSubstepTitle(substep.title);
                     }}
+                    style={s.pillButton}
                   >
-                    <Text>Modifier</Text>
+                    <Text style={s.pillButtonText}>Modifier</Text>
                   </Pressable>
                   <Pressable
                     accessibilityLabel={`Supprimer ${substep.title}`}
                     accessibilityRole="button"
                     onPress={() => void handleDeleteSubstep(substep.id)}
+                    style={s.pillButton}
                   >
-                    <Text>Supprimer</Text>
+                    <Text style={s.pillButtonText}>Supprimer</Text>
                   </Pressable>
                 </View>
               </>
@@ -1068,29 +1071,85 @@ export default function WorkSessionScreen({
 }
 
 const s = StyleSheet.create({
-  box: { marginTop: 12 },
-  heading: { fontSize: 20, fontWeight: '600', marginBottom: 6 },
-  subheading: { fontSize: 16, fontWeight: '600', marginBottom: 6 },
-  title: { fontWeight: '600', marginBottom: 4 },
-  dod: { marginTop: 6, color: '#1f4d3a' },
-  timer: { fontSize: 18, fontWeight: '600', marginVertical: 4 },
-  muted: { color: '#555', marginBottom: 4 },
+  box: {
+    flex: 1,
+    width: '100%',
+    maxWidth: 680,
+    alignSelf: 'center',
+    backgroundColor: '#F4F6F1',
+    paddingHorizontal: 20,
+    paddingTop: 18,
+    paddingBottom: 32,
+  },
+  heading: { fontSize: 24, fontWeight: '800', color: '#16231D', marginBottom: 6 },
+  subheading: { fontSize: 16, fontWeight: '700', color: '#1B4D3E', marginBottom: 8 },
+  title: { fontSize: 17, fontWeight: '700', color: '#16231D', marginBottom: 6 },
+  dod: {
+    marginTop: 8,
+    color: '#2A3A32',
+    backgroundColor: '#F3F8F4',
+    borderWidth: 1,
+    borderColor: '#DCE5DC',
+    borderLeftWidth: 3,
+    borderLeftColor: '#1B4D3E',
+    padding: 10,
+    borderRadius: 10,
+  },
+  timer: {
+    fontSize: 32,
+    fontWeight: '800',
+    color: '#1B4D3E',
+    marginVertical: 10,
+    fontVariant: ['tabular-nums'],
+  },
+  muted: { color: '#63756B', marginBottom: 6, fontSize: 14 },
   card: {
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderColor: '#eee',
+    padding: 18,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#DCE5DC',
+    backgroundColor: '#FFFFFF',
+    marginTop: 12,
+    shadowColor: '#132A1E',
+    shadowOpacity: 0.05,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
   },
   substepRow: {
-    paddingVertical: 6,
+    paddingVertical: 10,
     borderBottomWidth: 1,
-    borderColor: '#f3f3f3',
+    borderColor: '#EDF2EE',
   },
-  notice: {
-    marginTop: 8,
+  choiceCard: {
     padding: 10,
+    borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#ddd',
-    borderRadius: 6,
+    borderColor: '#CED9D1',
+    backgroundColor: '#F6FAF7',
+  },
+  choiceCardSelected: {
+    borderColor: '#1B4D3E',
+    backgroundColor: '#E5F0EA',
+  },
+  choiceText: { fontSize: 14, fontWeight: '600', color: '#1B4D3E' },
+  pillButton: {
+    minHeight: 36,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#CED9D1',
+    backgroundColor: '#F6FAF7',
+  },
+  pillButtonText: { color: '#1B4D3E', fontSize: 13, fontWeight: '600' },
+  notice: {
+    marginTop: 10,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#DCE5DC',
+    backgroundColor: '#F3F8F4',
+    borderRadius: 12,
   },
   row: {
     flexDirection: 'row',
@@ -1099,33 +1158,39 @@ const s = StyleSheet.create({
     marginTop: 8,
   },
   input: {
-    minHeight: 44,
-    borderWidth: 1,
-    borderColor: '#777',
-    borderRadius: 6,
-    paddingHorizontal: 10,
+    minHeight: 46,
+    borderWidth: 1.5,
+    borderColor: '#CED9D1',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    paddingHorizontal: 14,
     marginVertical: 6,
+    fontSize: 15,
+    color: '#16231D',
   },
-  multiline: { minHeight: 80, paddingVertical: 8, textAlignVertical: 'top' },
+  multiline: { minHeight: 84, paddingVertical: 10, textAlignVertical: 'top' },
   primaryButton: {
-    minHeight: 44,
+    minHeight: 46,
     justifyContent: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    backgroundColor: '#1f4d3a',
-    borderRadius: 6,
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 11,
+    backgroundColor: '#1B4D3E',
+    borderRadius: 12,
+    marginTop: 8,
+  },
+  primaryButtonText: { color: '#FFFFFF', textAlign: 'center', fontWeight: '700', fontSize: 15 },
+  secondaryButton: {
+    minHeight: 42,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderWidth: 1,
+    borderColor: '#CED9D1',
+    backgroundColor: '#F6FAF7',
+    borderRadius: 12,
     marginTop: 6,
   },
-  primaryButtonText: { color: '#fff', textAlign: 'center', fontWeight: '600' },
-  secondaryButton: {
-    minHeight: 40,
-    justifyContent: 'center',
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderWidth: 1,
-    borderColor: '#1f4d3a',
-    borderRadius: 6,
-    marginTop: 4,
-  },
-  error: { color: '#a11', marginTop: 8 },
+  error: { color: '#9B2C2C', marginTop: 10, fontSize: 14 },
 });
