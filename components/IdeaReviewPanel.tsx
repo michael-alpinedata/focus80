@@ -271,7 +271,7 @@ export default function IdeaReviewPanel({
         onPress={() => void handleAnalyzeIdea()}
         style={s.secondaryButton}
       >
-        <Text>
+        <Text style={s.secondaryButtonText}>
           {analyzing
             ? 'Analyse en cours…'
             : aiError
@@ -313,9 +313,9 @@ export default function IdeaReviewPanel({
           accessibilityRole="button"
           accessibilityState={{ selected: decisionMode === 'existing_step' }}
           onPress={() => setDecisionMode('existing_step')}
-          style={s.secondaryButton}
+          style={[s.secondaryButton, decisionMode === 'existing_step' && s.pillActive]}
         >
-          <Text>
+          <Text style={[s.secondaryButtonText, decisionMode === 'existing_step' && s.pillActiveText]}>
             {decisionMode === 'existing_step' ? '✓ ' : ''}
             Étape existante
           </Text>
@@ -327,9 +327,9 @@ export default function IdeaReviewPanel({
             setDecisionMode('new_step');
             if (!newStepName.trim()) setNewStepName(idea.content.slice(0, 80));
           }}
-          style={s.secondaryButton}
+          style={[s.secondaryButton, decisionMode === 'new_step' && s.pillActive]}
         >
-          <Text>
+          <Text style={[s.secondaryButtonText, decisionMode === 'new_step' && s.pillActiveText]}>
             {decisionMode === 'new_step' ? '✓ ' : ''}
             Nouvelle étape
           </Text>
@@ -338,9 +338,9 @@ export default function IdeaReviewPanel({
           accessibilityRole="button"
           accessibilityState={{ selected: decisionMode === 'sideline' }}
           onPress={() => setDecisionMode('sideline')}
-          style={s.secondaryButton}
+          style={[s.secondaryButton, decisionMode === 'sideline' && s.pillActive]}
         >
-          <Text>
+          <Text style={[s.secondaryButtonText, decisionMode === 'sideline' && s.pillActiveText]}>
             {decisionMode === 'sideline' ? '✓ ' : ''}
             {isArchived ? 'Laisser de côté' : 'Mettre de côté'}
           </Text>
@@ -356,9 +356,9 @@ export default function IdeaReviewPanel({
                 accessibilityState={{ selected: selectedStepId === step.id }}
                 key={step.id}
                 onPress={() => setSelectedStepId(step.id)}
-                style={s.choiceRow}
+                style={[s.choiceRow, selectedStepId === step.id && s.choiceRowSelected]}
               >
-                <Text>
+                <Text style={[s.secondaryButtonText, selectedStepId === step.id && s.pillActiveText]}>
                   {selectedStepId === step.id ? '✓ ' : ''}
                   {step.name} — {step.status}
                 </Text>
@@ -445,7 +445,7 @@ export default function IdeaReviewPanel({
           }}
           style={s.secondaryButton}
         >
-          <Text>Ignorer le réexamen</Text>
+          <Text style={s.secondaryButtonText}>Ignorer le réexamen</Text>
         </Pressable>
       ) : null}
     </View>
@@ -463,9 +463,9 @@ export default function IdeaReviewPanel({
             setSelectedArchivedId(null);
             resetDraft(pendingIdeas[0] ?? null);
           }}
-          style={s.secondaryButton}
+          style={[s.secondaryButton, tab === 'pending' && s.pillActive]}
         >
-          <Text>
+          <Text style={[s.secondaryButtonText, tab === 'pending' && s.pillActiveText]}>
             {tab === 'pending' ? '✓ ' : ''}
             En attente ({pendingIdeas.length})
           </Text>
@@ -478,9 +478,9 @@ export default function IdeaReviewPanel({
             setSelectedArchivedId(null);
             resetDraft(null);
           }}
-          style={s.secondaryButton}
+          style={[s.secondaryButton, tab === 'archived' && s.pillActive]}
         >
-          <Text>
+          <Text style={[s.secondaryButtonText, tab === 'archived' && s.pillActiveText]}>
             {tab === 'archived' ? '✓ ' : ''}
             Mises de côté ({archivedIdeas.length})
           </Text>
@@ -519,7 +519,7 @@ export default function IdeaReviewPanel({
                 }}
                 style={s.secondaryButton}
               >
-                <Text>Réexaminer</Text>
+                <Text style={s.secondaryButtonText}>Réexaminer</Text>
               </Pressable>
             </View>
           ))}
@@ -540,7 +540,7 @@ export default function IdeaReviewPanel({
           onPress={onClose}
           style={s.secondaryButton}
         >
-          <Text>Fermer la revue des idées</Text>
+          <Text style={s.secondaryButtonText}>Fermer la revue des idées</Text>
         </Pressable>
       ) : null}
     </ScrollView>
@@ -548,50 +548,79 @@ export default function IdeaReviewPanel({
 }
 
 const s = StyleSheet.create({
-  box: { marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderColor: '#ddd' },
-  heading: { fontSize: 18, fontWeight: '600', marginBottom: 6 },
-  subheading: { fontSize: 15, fontWeight: '600', marginTop: 10 },
-  title: { fontWeight: '600', marginBottom: 4 },
-  muted: { color: '#555', marginVertical: 4 },
-  card: { paddingVertical: 10, borderBottomWidth: 1, borderColor: '#eee' },
+  box: {
+    marginTop: 14,
+    padding: 16,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#DCE5DC',
+    backgroundColor: '#FFFFFF',
+  },
+  heading: { fontSize: 18, fontWeight: '700', color: '#16231D', marginBottom: 6 },
+  subheading: { fontSize: 15, fontWeight: '700', color: '#1B4D3E', marginTop: 10 },
+  title: { fontWeight: '600', color: '#16231D', marginBottom: 4 },
+  muted: { color: '#52635A', marginVertical: 4 },
+  card: { paddingVertical: 10, borderBottomWidth: 1, borderColor: '#E7EEE8' },
   section: { marginTop: 8 },
   notice: {
     marginTop: 8,
-    padding: 10,
+    padding: 12,
     borderWidth: 1,
-    borderColor: '#ddd',
-    borderRadius: 6,
+    borderColor: '#DCE5DC',
+    backgroundColor: '#F3F8F4',
+    borderRadius: 12,
   },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 6 },
-  choiceRow: { paddingVertical: 8 },
-  input: {
-    minHeight: 44,
+  choiceRow: {
+    padding: 12,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#777',
-    borderRadius: 6,
-    paddingHorizontal: 10,
-    marginVertical: 6,
-  },
-  multiline: { minHeight: 80, paddingVertical: 8, textAlignVertical: 'top' },
-  primaryButton: {
-    minHeight: 44,
-    justifyContent: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    backgroundColor: '#1f4d3a',
-    borderRadius: 6,
+    borderColor: '#CED9D1',
+    backgroundColor: '#F6FAF7',
     marginTop: 6,
   },
-  primaryButtonText: { color: '#fff', textAlign: 'center', fontWeight: '600' },
-  secondaryButton: {
-    minHeight: 40,
+  choiceRowSelected: {
+    borderColor: '#1B4D3E',
+    backgroundColor: '#E5F0EA',
+  },
+  input: {
+    minHeight: 46,
+    borderWidth: 1.5,
+    borderColor: '#CED9D1',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    marginVertical: 6,
+    color: '#16231D',
+  },
+  multiline: { minHeight: 80, paddingVertical: 10, textAlignVertical: 'top' },
+  primaryButton: {
+    minHeight: 46,
     justifyContent: 'center',
-    paddingHorizontal: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 11,
+    backgroundColor: '#1B4D3E',
+    borderRadius: 12,
+    marginTop: 8,
+  },
+  primaryButtonText: { color: '#FFFFFF', textAlign: 'center', fontWeight: '700', fontSize: 15 },
+  secondaryButton: {
+    minHeight: 42,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 14,
     paddingVertical: 8,
     borderWidth: 1,
-    borderColor: '#1f4d3a',
-    borderRadius: 6,
+    borderColor: '#CED9D1',
+    backgroundColor: '#F6FAF7',
+    borderRadius: 12,
     marginTop: 4,
   },
-  error: { color: '#a11', marginTop: 8 },
+  secondaryButtonText: { color: '#1B4D3E', fontWeight: '600' },
+  pillActive: {
+    borderColor: '#1B4D3E',
+    backgroundColor: '#E5F0EA',
+  },
+  pillActiveText: { fontWeight: '700', color: '#1B4D3E' },
+  error: { color: '#9B2C2C', marginTop: 8 },
 });
